@@ -27,28 +27,13 @@ type AxisCategory =
   | 'matchs'
   | 'autre';
 
-interface AxisInsight {
-  axis: string;
-  category: AxisCategory;
-  minutes: number;
-  sharePct: number;
-  whyWorked: string;
-  whatItImproves: string;
-  exercises: Array<{
-    name: string;
-    durationMin: number;
-    groupTag: string | null;
-    technicalFocus: string;
-    cleanDetails: string;
-  }>;
-}
-
 export interface SessionSynthesisResult {
   text: string;
   coherenceSummary: string;
-  axisInsights: AxisInsight[];
+  sentenceCount: number;
   hasMultiLevel: boolean;
   wallClockMinutes: number;
+  axesCount: number;
 }
 
 function classifyAxis(axis: string): AxisCategory {
@@ -65,8 +50,7 @@ function classifyAxis(axis: string): AxisCategory {
   if (
     lower.includes('picot') ||
     lower.includes('anti') ||
-    lower.includes('spécia') ||
-    lower.includes('effet')
+    lower.includes('spécia')
   ) {
     return 'picot';
   }
@@ -111,47 +95,6 @@ function classifyAxis(axis: string): AxisCategory {
   return 'autre';
 }
 
-const CATEGORY_PEDAGOGY: Record<
-  AxisCategory,
-  { why: string; improves: string }
-> = {
-  regularite: {
-    why: 'Installer le rythme, la qualité d’appuis et la régularité de frappe pour sécuriser les échanges avant d’augmenter l’intensité.',
-    improves:
-      'La constance en échange, la vitesse de replacement, le transfert du poids du corps et la réduction des fautes directes.',
-  },
-  service_remise: {
-    why: 'Prendre l’avantage dès les 2 premières balles du point, là où se décident une grande partie des échanges en compétition.',
-    improves:
-      'La lecture des effets adverses, la précision des remises (courtes ou agressives) et la capacité à empêcher l’adversaire de démarrer en premier.',
-  },
-  demarrage: {
-    why: 'Travailler la prise d’initiative sur balle coupée ou flottante et l’enchaînement immédiat derrière le premier démarrage.',
-    improves:
-      'La sécurité de la 1re balle offensive, l’accélération sur la 2e balle (top frappé / pivot) et la continuité dans l’échange.',
-  },
-  picot: {
-    why: 'Apprivoiser l’inversion d’effet, les variations de rythme et les placements clés face (ou avec) les revêtements Picot long / Anti-top.',
-    improves:
-      'La lucidité tactique face aux jeux atypiques, l’alternance rotation/poussette/frappe et la sérénité dans les matchs pièges.',
-  },
-  tactique: {
-    why: 'Construire des schémas de jeu reproductibles et adapter ses choix de zones en fonction des réactions adverses.',
-    improves:
-      'La lecture tactique, le jeu au coude / dans les angles et la solidité en bloc ou en contre-initiative.',
-  },
-  matchs: {
-    why: 'Transférer immédiatement les thèmes techniques travaillés dans des conditions de pression et de score proches de la compétition.',
-    improves:
-      'La gestion émotionnelle des points importants (fins de sets), la prise de décision rapide et la mise en application en match réel.',
-  },
-  autre: {
-    why: 'Renforcer un secteur spécifique ciblé pour la progression collective du groupe.',
-    improves:
-      'La polyvalence technique, la maîtrise des intentions de jeu et la confiance à la table.',
-  },
-};
-
 export function extractGroupTag(details: string): {
   groupTag: string | null;
   cleanDetails: string;
@@ -171,7 +114,6 @@ export function extractGroupTag(details: string): {
 
 export function computeWallClockMinutes(rows: readonly SessionLogRow[]): number {
   if (rows.length === 0) return 0;
-  // Deduplicate shared slot orders when Groupe A and Groupe B share the same synchronized slot
   const byOrder = new Map<number, number>();
   rows.forEach((row, idx) => {
     const { groupTag } = extractGroupTag(row.details);
@@ -184,7 +126,7 @@ export function computeWallClockMinutes(rows: readonly SessionLogRow[]): number 
   return Array.from(byOrder.values()).reduce((sum, m) => sum + m, 0);
 }
 
-function formatFrenchDate(dateStr: string): string {
+function formatShortFrenchDate(dateStr: string): string {
   const isoMatch = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!isoMatch) return dateStr;
   const [, y, m, d] = isoMatch;
@@ -193,72 +135,33 @@ function formatFrenchDate(dateStr: string): string {
   );
   if (Number.isNaN(parsed.getTime())) return dateStr;
   try {
-    const formatted = new Intl.DateTimeFormat('fr-FR', {
-      weekday: 'long',
+    return new Intl.DateTimeFormat('fr-FR', {
       day: 'numeric',
       month: 'long',
-      year: 'numeric',
       timeZone: 'UTC',
     }).format(parsed);
-    return formatted.charAt(0).toUpperCase() + formatted.slice(1);
   } catch {
-    return dateStr;
+    return `${d}/${m}`;
   }
 }
 
-function buildCoherenceParagraph(
-  categories: readonly AxisCategory[],
-  hasMultiLevel: boolean
-): string {
-  const set = new Set(categories);
-  const parts: string[] = [];
+function joinFrenchList(items: readonly string[]): string {
+  const unique = Array.from(new Set(items.filter(Boolean)));
+  if (unique.length === 0) return '';
+  if (unique.length === 1) return unique[0]!;
+  if (unique.length === 2) return `${unique[0]} et ${unique[1]}`;
+  return `${unique.slice(0, -1).join(', ')} et ${unique[unique.length - 1]}`;
+}
 
-  if (set.has('regularite') && set.has('matchs') && set.size >= 3) {
-    parts.push(
-      'La séance suit une progression pédagogique complète : mise en route sur la régularité et les appuis, travail technique ciblé au cœur de la séance, puis transfert immédiat en situations de match.'
-    );
-  } else if (set.has('service_remise') && set.has('demarrage')) {
-    parts.push(
-      'Les axes s’enchaînent de manière très logique autour des 3 premières balles : créer une situation favorable dès le service ou la remise, puis concrétiser immédiatement par un premier démarrage et son enchaînement.'
-    );
-  } else if (set.has('regularite') && set.has('demarrage')) {
-    parts.push(
-      'La cohérence repose sur le lien entre stabilité des appuis et qualité offensive : poser des repères de régularité et de déplacement pour attaquer avec davantage de contrôle.'
-    );
-  } else if (set.has('matchs') && set.size >= 2) {
-    parts.push(
-      'Le fil conducteur associe le travail technique ciblé à une mise en application directe en match, afin d’ancrer les automatismes sous pression.'
-    );
-  } else if (set.size === 1) {
-    parts.push(
-      'Séance thématique focalisée sur un axe prioritaire afin d’accumuler un fort volume de répétitions et d’installer des repères durables.'
-    );
-  } else {
-    parts.push(
-      'Les axes sélectionnés se complètent pour équilibrer la maîtrise technique, l’adaptation tactique et la variété des situations rencontrées à la table.'
-    );
-  }
-
-  if (set.has('picot')) {
-    parts.push(
-      'L’intégration du volet Picot / Anti-top apporte une vraie plus-value tactique en confrontant chacun aux variations et inversions d’effets.'
-    );
-  }
-
-  if (hasMultiLevel) {
-    parts.push(
-      'La différenciation Groupe A / Groupe B sur un chrono synchronisé a permis à chaque table de travailler au bon niveau d’exigence tout en gardant une dynamique collective.'
-    );
-  }
-
-  return parts.join(' ');
+export function countSentences(text: string): number {
+  const matches = text.trim().match(/[^.!?]+[.!?]+/g);
+  return matches ? matches.length : text.trim() ? 1 : 0;
 }
 
 /**
- * Generates a structured, copy-paste-ready French coaching synthesis of an archived session:
- * - Points worked & exercises breakdown
- * - Pedagogical coherence across training axes
- * - Why each axis was worked & what it concretely improves in match play
+ * Generates an ultra-concise (strictly <= 5 sentences), WhatsApp-ready French coaching synthesis
+ * covering the technical, physical, and tactical aspects worked across all exercises,
+ * their pedagogical coherence, why they were worked, and what they improve in match play.
  */
 export function generateSessionSynthesis(
   input: SessionSynthesisInput
@@ -276,163 +179,181 @@ export function generateSessionSynthesis(
   }
 
   const wallClockMinutes = computeWallClockMinutes(session.rows);
-  const rawTotalMinutes = Math.max(
-    1,
-    session.rows.reduce((sum, r) => sum + r.durationMin, 0)
-  );
-
+  const categoriesSet = new Set<AxisCategory>();
+  const distinctAxes = new Set<string>();
   let hasMultiLevel = false;
 
-  // Group rows by Axis preserving first-seen chronological order
-  const axisMap = new Map<
-    string,
-    {
-      axis: string;
-      category: AxisCategory;
-      minutes: number;
-      exercises: AxisInsight['exercises'];
-    }
-  >();
+  // Aggregate corpus across all exercises (name, axis, technicalFocus, details) for accurate domain signals
+  const corpusParts: string[] = [];
 
   for (const row of session.rows) {
     const axis = row.axis.trim() || 'Thème général';
+    distinctAxes.add(axis);
+    categoriesSet.add(classifyAxis(axis));
+
     const { groupTag, cleanDetails } = extractGroupTag(row.details);
     if (groupTag) hasMultiLevel = true;
 
     const matchedBank = bankByName.get(row.exerciseName.trim().toLowerCase());
-    const technicalFocus = matchedBank?.technicalFocus?.trim() ?? '';
-
-    const existing = axisMap.get(axis);
-    const exerciseEntry = {
-      name: row.exerciseName,
-      durationMin: row.durationMin,
-      groupTag,
-      technicalFocus,
+    corpusParts.push(
+      axis,
+      row.exerciseName,
       cleanDetails,
-    };
-
-    if (!existing) {
-      axisMap.set(axis, {
-        axis,
-        category: classifyAxis(axis),
-        minutes: row.durationMin,
-        exercises: [exerciseEntry],
-      });
-    } else {
-      existing.minutes += row.durationMin;
-      existing.exercises.push(exerciseEntry);
-    }
-  }
-
-  const axisInsights: AxisInsight[] = Array.from(axisMap.values()).map(
-    (entry) => {
-      const pedagogy = CATEGORY_PEDAGOGY[entry.category];
-      const uniqueFocuses = Array.from(
-        new Set(entry.exercises.map((e) => e.technicalFocus).filter(Boolean))
-      );
-
-      const whyWorked =
-        uniqueFocuses.length > 0
-          ? `${pedagogy.why} Focus de la séance : ${uniqueFocuses.join(' ; ')}.`
-          : pedagogy.why;
-
-      return {
-        axis: entry.axis,
-        category: entry.category,
-        minutes: entry.minutes,
-        sharePct: Math.round((entry.minutes / rawTotalMinutes) * 100),
-        whyWorked,
-        whatItImproves: pedagogy.improves,
-        exercises: entry.exercises,
-      };
-    }
-  );
-
-  const coherenceSummary = buildCoherenceParagraph(
-    axisInsights.map((a) => a.category),
-    hasMultiLevel
-  );
-
-  const formattedDate = formatFrenchDate(session.date);
-  const bold = (s: string) => (format === 'whatsapp' ? `*${s}*` : s.toUpperCase());
-  const isWa = format === 'whatsapp';
-
-  const lines: string[] = [];
-
-  // Header
-  lines.push(
-    isWa
-      ? `🏓 *SYNTHÈSE D’ENTRAÎNEMENT — ${formattedDate}*`
-      : `SYNTHÈSE D’ENTRAÎNEMENT — ${formattedDate}`
-  );
-  lines.push(
-    isWa
-      ? `⏱️ Durée : *${wallClockMinutes} min* | 👥 Présents (${session.participants.length}) : ${session.participants.length > 0 ? session.participants.join(', ') : 'Non renseigné'}`
-      : `Durée : ${wallClockMinutes} min | Présents (${session.participants.length}) : ${session.participants.length > 0 ? session.participants.join(', ') : 'Non renseigné'}`
-  );
-  lines.push('');
-
-  // Section 1: Coherence
-  lines.push(isWa ? '🎯 *COHÉRENCE DE LA SÉANCE*' : '1. COHÉRENCE DE LA SÉANCE');
-  lines.push(coherenceSummary);
-  lines.push('');
-
-  // Section 2: Points travaillés
-  lines.push(isWa ? '📋 *POINTS TRAVAILLÉS*' : '2. POINTS TRAVAILLÉS');
-  for (const insight of axisInsights) {
-    lines.push(
-      isWa
-        ? `▸ *${insight.axis}* (${insight.sharePct} %)`
-        : `- ${insight.axis} (${insight.sharePct} %)`
+      matchedBank?.technicalFocus ?? '',
+      matchedBank?.description ?? ''
     );
-    for (const exo of insight.exercises) {
-      const groupPrefix = exo.groupTag ? `[${exo.groupTag}] ` : '';
-      const focusSuffix = exo.technicalFocus
-        ? ` — Focus : ${exo.technicalFocus}`
-        : '';
-      const detailsSuffix =
-        exo.cleanDetails &&
-        exo.cleanDetails.toLowerCase() !== exo.technicalFocus.toLowerCase()
-          ? ` (${exo.cleanDetails})`
-          : '';
-      lines.push(
-        `  • ${groupPrefix}${exo.name} (${exo.durationMin} min)${focusSuffix}${detailsSuffix}`
-      );
-    }
   }
-  lines.push('');
 
-  // Section 3: Pourquoi & Ce que ça améliore
-  lines.push(
-    isWa
-      ? '💡 *POURQUOI CES AXES & CE QU’ILS AMÉLIORENT*'
-      : '3. POURQUOI CES AXES ET CE QU’ILS AMÉLIORENT'
-  );
-  for (const insight of axisInsights) {
-    lines.push(bold(insight.axis));
-    lines.push(`  • Pourquoi : ${insight.whyWorked}`);
-    lines.push(`  • Bénéfices en match : ${insight.whatItImproves}`);
+  const corpus = corpusParts.join(' ').toLowerCase();
+
+  // 1. Coherence & Progression sentence (Sentence 1)
+  let coherenceSummary: string;
+  if (
+    categoriesSet.has('regularite') &&
+    categoriesSet.has('matchs') &&
+    categoriesSet.size >= 3
+  ) {
+    coherenceSummary =
+      'une progression complète allant de la mise en route technique jusqu’à la mise en application en situation de match';
+  } else if (
+    categoriesSet.has('service_remise') &&
+    categoriesSet.has('demarrage')
+  ) {
+    coherenceSummary =
+      'un enchaînement cohérent autour des premières balles, du service/remise jusqu’au premier démarrage';
+  } else if (
+    categoriesSet.has('regularite') &&
+    categoriesSet.has('demarrage')
+  ) {
+    coherenceSummary =
+      'un fil conducteur associant stabilité des appuis et qualité de prise d’initiative offensive';
+  } else if (categoriesSet.has('matchs') && categoriesSet.size >= 2) {
+    coherenceSummary =
+      'un travail technique ciblé immédiatement réinvesti en situation de match';
+  } else if (categoriesSet.size === 1) {
+    coherenceSummary =
+      'une séance thématique ciblée pour ancrer des repères solides par la répétition';
+  } else {
+    coherenceSummary =
+      'des axes complémentaires équilibrant maîtrise technique, rythme et adaptation tactique';
   }
+
+  const dateLabel = formatShortFrenchDate(session.date);
+  const isWa = format === 'whatsapp';
+  const multiLevelSuffix = hasMultiLevel
+    ? ' avec un travail différencié Groupes A/B'
+    : '';
+  const presentMeta =
+    session.participants.length > 0
+      ? `${wallClockMinutes} min, ${session.participants.length} présents`
+      : `${wallClockMinutes} min`;
+
+  const sentence1 = isWa
+    ? `🏓 *Séance du ${dateLabel}* (${presentMeta}) : ${coherenceSummary}${multiLevelSuffix}.`
+    : `Séance du ${dateLabel} (${presentMeta}) : ${coherenceSummary}${multiLevelSuffix}.`;
+
+  // 2. Technical & Physical synthesis (Sentence 2)
+  const physicalThemes: string[] = [];
+  if (
+    categoriesSet.has('regularite') ||
+    /déplacement|deplacement|appui|pivot|falkenberg|jambe/.test(corpus)
+  ) {
+    physicalThemes.push('les appuis dynamiques et les déplacements');
+  }
+  if (/replacement|transfert|rythme|soutenu|rapide|rotation/.test(corpus)) {
+    physicalThemes.push('la vitesse de replacement');
+  }
+  if (physicalThemes.length === 0) {
+    physicalThemes.push('le rythme et la qualité d’appuis');
+  }
+
+  const technicalThemes: string[] = [];
+  if (categoriesSet.has('regularite') || /diagonale|contrôle|controle|gamme/.test(corpus)) {
+    technicalThemes.push('la régularité de frappe');
+  }
+  if (categoriesSet.has('service_remise') || /service|remise|poussette/.test(corpus)) {
+    technicalThemes.push('la précision du service et de la remise');
+  }
+  if (categoriesSet.has('demarrage') || /topspin|démarrage|demarrage|flip|frapp/.test(corpus)) {
+    technicalThemes.push('la sécurité du démarrage et des enchaînements');
+  }
+  if (/bloc|contre/.test(corpus)) {
+    technicalThemes.push('la solidité du bloc');
+  }
+  if (technicalThemes.length === 0) {
+    technicalThemes.push('la maîtrise technique et le contrôle de balle');
+  }
+
+  const sentence2 = isWa
+    ? `Sur le plan *technique et physique*, le groupe a travaillé ${joinFrenchList(technicalThemes.slice(0, 3))}, soutenus par ${joinFrenchList(physicalThemes.slice(0, 2))}.`
+    : `Sur le plan technique et physique, le groupe a travaillé ${joinFrenchList(technicalThemes.slice(0, 3))}, soutenus par ${joinFrenchList(physicalThemes.slice(0, 2))}.`;
+
+  // 3. Tactical synthesis & WHY these axes were worked (Sentence 3)
+  const tacticalThemes: string[] = [];
+  if (categoriesSet.has('service_remise') || categoriesSet.has('demarrage')) {
+    tacticalThemes.push('prendre l’initiative dès les premières balles');
+  }
+  if (categoriesSet.has('picot') || /picot|anti-top|inversion|flottant/.test(corpus)) {
+    tacticalThemes.push('lire l’inversion d’effet et varier face aux picots/anti-top');
+  }
+  if (/coude|ligne|zone|placement|court|long/.test(corpus)) {
+    tacticalThemes.push('mieux exploiter les zones de gêne adverses');
+  }
+  if (categoriesSet.has('matchs') || /6-6|pression|fin de set|tactique/.test(corpus)) {
+    tacticalThemes.push('construire des schémas clairs sous pression');
+  }
+  if (tacticalThemes.length === 0) {
+    tacticalThemes.push('structurer ses intentions de jeu à la table');
+  }
+
+  const sentence3 = isWa
+    ? `Côté *tactique*, l’objectif était de ${joinFrenchList(tacticalThemes.slice(0, 2))} pour rendre le jeu plus lisible et plus actif.`
+    : `Côté tactique, l’objectif était de ${joinFrenchList(tacticalThemes.slice(0, 2))} pour rendre le jeu plus lisible et plus actif.`;
+
+  // 4. Concrete match improvements (Sentence 4)
+  const benefits: string[] = [];
+  if (categoriesSet.has('regularite')) {
+    benefits.push('moins de fautes directes');
+  }
+  if (categoriesSet.has('service_remise')) {
+    benefits.push('une meilleure lecture des effets adverses');
+  }
+  if (categoriesSet.has('demarrage')) {
+    benefits.push('des attaques plus sûres et mieux enchaînées');
+  }
+  if (categoriesSet.has('picot')) {
+    benefits.push('plus de sérénité face aux jeux atypiques');
+  }
+  if (categoriesSet.has('matchs')) {
+    benefits.push('davantage de lucidité dans les fins de sets');
+  }
+  if (benefits.length < 2) {
+    benefits.push('plus de constance et de confiance en match');
+  }
+
+  const sentence4 = isWa
+    ? `🎯 *Ce que ça améliore en match* : ${joinFrenchList(benefits.slice(0, 3))} !`
+    : `Ce que cela améliore en match : ${joinFrenchList(benefits.slice(0, 3))}.`;
+
+  const sentences = [sentence1, sentence2, sentence3, sentence4];
 
   const trimmedNote = coachNote.trim();
   if (trimmedNote) {
-    lines.push('');
-    lines.push(isWa ? '🗣️ *MOT DU COACH*' : '4. MOT DU COACH');
-    lines.push(trimmedNote);
+    const cleanNote = /[.!?]$/.test(trimmedNote)
+      ? trimmedNote
+      : `${trimmedNote}.`;
+    sentences.push(isWa ? `💬 ${cleanNote}` : cleanNote);
   }
 
-  lines.push('');
-  lines.push(
-    isWa
-      ? 'Bravo à toutes et tous pour l’engagement à la table ! 💪🏓'
-      : 'Bravo à toutes et tous pour l’engagement à la table !'
-  );
+  const text = sentences.join('\n\n');
 
   return {
-    text: lines.join('\n'),
-    coherenceSummary,
-    axisInsights,
+    text,
+    coherenceSummary:
+      coherenceSummary.charAt(0).toUpperCase() + coherenceSummary.slice(1) + '.',
+    sentenceCount: countSentences(text),
     hasMultiLevel,
     wallClockMinutes,
+    axesCount: distinctAxes.size,
   };
 }

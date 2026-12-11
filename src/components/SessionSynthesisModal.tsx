@@ -207,10 +207,16 @@ export function SessionSynthesisModal({
 
           {/* Coherence Highlight Pill */}
           <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs">
-            <p className="font-bold text-amber-300">
-              Fil conducteur identifié ({generated.axisInsights.length} axe
-              {generated.axisInsights.length > 1 ? 's' : ''})
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-bold text-amber-300">
+                Fil conducteur ({generated.axesCount} axe
+                {generated.axesCount > 1 ? 's' : ''})
+              </p>
+              <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-amber-200">
+                {generated.sentenceCount} phrase
+                {generated.sentenceCount > 1 ? 's' : ''}
+              </span>
+            </div>
             <p className="mt-1 leading-relaxed text-amber-100/90">
               {generated.coherenceSummary}
             </p>
@@ -223,7 +229,7 @@ export function SessionSynthesisModal({
                 htmlFor="synthesis-textarea"
                 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400"
               >
-                Texte prêt à copier-coller (modifiable librement)
+                Message court prêt à coller sur WhatsApp (modifiable)
               </label>
               {isCustomEdited && (
                 <button
@@ -238,7 +244,7 @@ export function SessionSynthesisModal({
             </div>
             <textarea
               id="synthesis-textarea"
-              rows={13}
+              rows={8}
               value={editedText}
               onChange={(e) => {
                 setEditedText(e.target.value);
