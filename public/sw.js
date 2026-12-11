@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'pingcoach-v4';
+const CACHE_VERSION = 'pingcoach-v5';
 const APP_SHELL_URLS = [
   '/',
   '/manifest.json',

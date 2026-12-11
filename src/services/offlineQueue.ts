@@ -4,6 +4,7 @@ import type {
   PairingResult,
   Player,
   PreparationItem,
+  SavedSynthesis,
   SessionLogRow,
 } from '@/types';
 
@@ -30,6 +31,7 @@ export interface CachedGoogleSnapshot {
   exerciseBank: ExerciseBankData;
   preparation: PreparationItem[];
   sessions: SessionLogRow[];
+  syntheses?: Record<string, SavedSynthesis>;
 }
 
 function isBrowser(): boolean {
@@ -148,11 +150,20 @@ export const outboxQueue = {
       );
       if (alreadyQueued) return existing;
     }
-    // Deduplicate SAVE_PREPARATION by keeping only the latest plan snapshot
+    // Deduplicate SAVE_PREPARATION by keeping only the latest plan snapshot,
+    // and deduplicate SAVE_SYNTHESIS per sessionKey
     const filtered =
       action.type === 'SAVE_PREPARATION'
         ? existing.filter((item) => item.type !== 'SAVE_PREPARATION')
-        : existing;
+        : action.type === 'SAVE_SYNTHESIS'
+          ? existing.filter(
+              (item) =>
+                !(
+                  item.type === 'SAVE_SYNTHESIS' &&
+                  item.payload.sessionKey === action.payload.sessionKey
+                )
+            )
+          : existing;
 
     const next = [...filtered, action];
     writeJson(STORAGE_KEYS.OUTBOX, next);

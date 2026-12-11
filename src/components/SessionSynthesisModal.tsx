@@ -3,24 +3,31 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
   Copy,
   FileText,
+  Loader2,
   MessageSquare,
   RotateCcw,
+  Save,
   Share2,
   Sparkles,
   X,
 } from 'lucide-react';
 import {
+  countSentences,
   generateSessionSynthesis,
   type ArchivedSessionGroup,
   type SynthesisFormat,
 } from '@/services/sessionSynthesis';
-import type { Exercise } from '@/types';
+import type { Exercise, SavedSynthesis } from '@/types';
 
 interface SessionSynthesisModalProps {
   session: ArchivedSessionGroup;
   exercisesBank: readonly Exercise[];
+  savedSynthesis?: SavedSynthesis;
+  isReadOnly?: boolean;
+  onSave?: (text: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -54,13 +61,20 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 export function SessionSynthesisModal({
   session,
   exercisesBank,
+  savedSynthesis,
+  isReadOnly = false,
+  onSave,
   onClose,
 }: SessionSynthesisModalProps) {
   const [format, setFormat] = useState<SynthesisFormat>('whatsapp');
   const [coachNote, setCoachNote] = useState('');
-  const [editedText, setEditedText] = useState('');
-  const [isCustomEdited, setIsCustomEdited] = useState(false);
+  const [editedText, setEditedText] = useState(savedSynthesis?.text ?? '');
+  const [isCustomEdited, setIsCustomEdited] = useState(
+    Boolean(savedSynthesis?.text)
+  );
   const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const [canNativeShare, setCanNativeShare] = useState(false);
 
   const generated = useMemo(
@@ -74,7 +88,6 @@ export function SessionSynthesisModal({
     [session, exercisesBank, format, coachNote]
   );
 
-  // Keep editable textarea synchronized unless user manually edited it
   useEffect(() => {
     if (!isCustomEdited) {
       setEditedText(generated.text);
@@ -87,9 +100,30 @@ export function SessionSynthesisModal({
     );
   }, []);
 
+  const liveSentenceCount = useMemo(
+    () => countSentences(editedText),
+    [editedText]
+  );
+
+  const hasUnsavedChanges =
+    editedText.trim().length > 0 &&
+    editedText.trim() !== (savedSynthesis?.text ?? '').trim();
+
   const handleResetGenerated = () => {
     setIsCustomEdited(false);
     setEditedText(generated.text);
+  };
+
+  const handleSave = async () => {
+    if (!onSave || isReadOnly || !editedText.trim() || saving) return;
+    setSaving(true);
+    try {
+      await onSave(editedText.trim());
+      setJustSaved(true);
+      window.setTimeout(() => setJustSaved(false), 3000);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleCopy = async () => {
@@ -122,9 +156,17 @@ export function SessionSynthesisModal({
               <Sparkles className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white sm:text-lg">
-                Synthèse de séance à partager
-              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-bold text-white sm:text-lg">
+                  Synthèse de séance à partager
+                </h3>
+                {savedSynthesis && !hasUnsavedChanges && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                    <CheckCircle2 className="h-3 w-3" />
+                    Sauvegardée
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-zinc-400">
                 {session.date} • {generated.wallClockMinutes} min •{' '}
                 {session.participants.length} participant
@@ -213,8 +255,8 @@ export function SessionSynthesisModal({
                 {generated.axesCount > 1 ? 's' : ''})
               </p>
               <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-amber-200">
-                {generated.sentenceCount} phrase
-                {generated.sentenceCount > 1 ? 's' : ''}
+                {liveSentenceCount} phrase
+                {liveSentenceCount > 1 ? 's' : ''}
               </span>
             </div>
             <p className="mt-1 leading-relaxed text-amber-100/90">
@@ -238,7 +280,7 @@ export function SessionSynthesisModal({
                   className="inline-flex items-center gap-1 text-xs font-semibold text-amber-400 hover:underline"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  Régénérer
+                  Régénérer l’auto-synthèse
                 </button>
               )}
             </div>
@@ -255,8 +297,40 @@ export function SessionSynthesisModal({
           </div>
         </div>
 
-        {/* Footer Actions */}
+        {/* Footer Actions: Save + Copy + Native Share */}
         <div className="flex flex-wrap items-center gap-2.5 border-t border-zinc-800 bg-zinc-950 px-5 py-4">
+          {!isReadOnly && onSave && (
+            <button
+              type="button"
+              disabled={saving || !editedText.trim()}
+              onClick={() => void handleSave()}
+              className={`inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition active:scale-[0.98] disabled:opacity-40 ${
+                justSaved
+                  ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                  : hasUnsavedChanges
+                    ? 'border-emerald-500/60 bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
+                    : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-emerald-400 hover:text-emerald-300'
+              }`}
+            >
+              {saving ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Sauvegarde...
+                </>
+              ) : justSaved ? (
+                <>
+                  <Check className="h-4 w-4 stroke-[3]" />
+                  Sauvegardée !
+                </>
+              ) : (
+                <>
+                  <Save className="h-4 w-4" />
+                  Sauvegarder
+                </>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => void handleCopy()}

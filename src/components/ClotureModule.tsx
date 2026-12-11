@@ -29,6 +29,8 @@ export function ClotureModule() {
     activeSessionId,
     resetActiveSessionId,
     archiveSession,
+    savedSyntheses,
+    saveSessionSynthesis,
     setActiveTab,
     syncStatus,
     isReadOnly,
@@ -483,6 +485,15 @@ export function ClotureModule() {
         <SessionSynthesisModal
           session={archivedResult.sessionGroup}
           exercisesBank={exerciseBank.exercises}
+          savedSynthesis={savedSyntheses[archivedResult.sessionGroup.key]}
+          isReadOnly={isReadOnly}
+          onSave={(text) =>
+            saveSessionSynthesis(
+              archivedResult.sessionGroup.key,
+              archivedResult.sessionGroup.date,
+              text
+            )
+          }
           onClose={() => setSynthesisOpen(false)}
         />
       )}

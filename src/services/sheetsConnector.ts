@@ -12,6 +12,7 @@ import type {
   PlayerInput,
   PreparationItem,
   RubberType,
+  SavedSynthesis,
   SessionClosurePayload,
   SessionLogRow,
 } from '@/types';
@@ -24,6 +25,7 @@ export const SHEET_NAMES = {
   EXERCISES: 'Banque Exo',
   PREPARATION: 'Préparation',
   SESSIONS: 'Séances',
+  SYNTHESES: 'Synthèses',
 } as const;
 
 export const SHEET_RANGES = {
@@ -31,6 +33,7 @@ export const SHEET_RANGES = {
   EXERCISES: `'${SHEET_NAMES.EXERCISES}'!A6:I250`,
   PREPARATION: `'${SHEET_NAMES.PREPARATION}'!B7:I35`,
   SESSIONS: `'${SHEET_NAMES.SESSIONS}'!B7:I500`,
+  SYNTHESES: `'${SHEET_NAMES.SYNTHESES}'!A2:D500`,
 } as const;
 
 export const EMPTY_EXERCISE_BANK: ExerciseBankData = {
@@ -489,11 +492,36 @@ async function sheetsFetch<T>(
 // CRUD Operations
 // ============================================================================
 
+export function parseSynthesisRows(
+  rows: unknown[][]
+): Record<string, SavedSynthesis> {
+  const result: Record<string, SavedSynthesis> = {};
+  rows.forEach((row, idx) => {
+    const rowIndex = 2 + idx; // A2:D500 -> row 2 is index 0
+    if (isRowEmpty(row)) return;
+    const sessionKey = String(row[0] ?? '').trim();
+    const date = normalizeSheetDate(row[1]);
+    const text = String(row[2] ?? '').trim();
+    const updatedAt = String(row[3] ?? '').trim();
+    if (!sessionKey || !text) return;
+
+    result[sessionKey] = {
+      sessionKey,
+      date,
+      text,
+      updatedAt,
+      rowIndex,
+    };
+  });
+  return result;
+}
+
 export interface FullSheetSnapshot {
   players: Player[];
   exerciseBank: ExerciseBankData;
   preparation: PreparationItem[];
   sessions: SessionLogRow[];
+  syntheses: Record<string, SavedSynthesis>;
 }
 
 export async function fetchAllSheetData(): Promise<FullSheetSnapshot> {
@@ -518,7 +546,17 @@ export async function fetchAllSheetData(): Promise<FullSheetSnapshot> {
   const preparation = parsePreparationRows(vr[2]?.values ?? []);
   const sessions = parseSessionRows(vr[3]?.values ?? []);
 
-  return { players, exerciseBank, preparation, sessions };
+  // Optional 5th tab 'Synthèses' (created automatically on first saved synthesis)
+  let syntheses: Record<string, SavedSynthesis> = {};
+  try {
+    const rawSyntheses = await getRawRange(SHEET_RANGES.SYNTHESES);
+    syntheses = parseSynthesisRows(rawSyntheses);
+  } catch {
+    // Tab 'Synthèses' doesn't exist yet — safe empty map
+    syntheses = {};
+  }
+
+  return { players, exerciseBank, preparation, sessions, syntheses };
 }
 
 async function getRawRange(range: string): Promise<unknown[][]> {
@@ -912,3 +950,81 @@ export async function closeSessionAtomic(
 
 /** French alias for closeSessionAtomic */
 export const cloturerSeanceAtomique = closeSessionAtomic;
+
+/**
+ * Ensures the dedicated 'Synthèses' tab exists (auto-created with headers on first save),
+ * then upserts the saved synthesis row cleanly without ever touching the 4 main sheets.
+ */
+async function ensureSynthesesTabExists(): Promise<void> {
+  const meta = await sheetsFetch<{
+    sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+  }>('?fields=sheets.properties(sheetId,title)');
+
+  const exists = meta.sheets?.some(
+    (s) => s.properties?.title === SHEET_NAMES.SYNTHESES
+  );
+  if (exists) return;
+
+  await sheetsFetch(':batchUpdate', {
+    method: 'POST',
+    body: JSON.stringify({
+      requests: [
+        {
+          addSheet: {
+            properties: {
+              title: SHEET_NAMES.SYNTHESES,
+            },
+          },
+        },
+      ],
+    }),
+  });
+
+  const headerRange = `'${SHEET_NAMES.SYNTHESES}'!A1:D1`;
+  await sheetsFetch(
+    `/values/${encodeURIComponent(headerRange)}?valueInputOption=USER_ENTERED`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        range: headerRange,
+        values: [['ID_Session', 'Date', 'Synthèse', 'Modifié le']],
+      }),
+    }
+  );
+}
+
+export async function saveSynthesisToSheet(
+  synthesis: SavedSynthesis
+): Promise<SavedSynthesis> {
+  await ensureSynthesesTabExists();
+  const existingRows = await getRawRange(SHEET_RANGES.SYNTHESES);
+  const existingMap = parseSynthesisRows(existingRows);
+
+  const existing = existingMap[synthesis.sessionKey];
+  const targetRow =
+    existing?.rowIndex ?? findFirstFreeRow(existingRows, 2, [0]);
+
+  if (targetRow > 500) {
+    throw new Error('Plage Synthèses (A2:D500) pleine.');
+  }
+
+  const targetRange = `'${SHEET_NAMES.SYNTHESES}'!A${targetRow}:D${targetRow}`;
+  const updatedAt = synthesis.updatedAt || new Date().toISOString();
+
+  await sheetsFetch(
+    `/values/${encodeURIComponent(targetRange)}?valueInputOption=USER_ENTERED`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        range: targetRange,
+        values: [[synthesis.sessionKey, synthesis.date, synthesis.text, updatedAt]],
+      }),
+    }
+  );
+
+  return {
+    ...synthesis,
+    updatedAt,
+    rowIndex: targetRow,
+  };
+}

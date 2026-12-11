@@ -5,6 +5,7 @@ import {
   parsePlayersRows,
   parsePreparationRows,
   parseSessionRows,
+  parseSynthesisRows,
   type FullSheetSnapshot,
 } from '@/services/sheetsConnector';
 import { DEFAULT_SPREADSHEET_ID } from '@/services/googleAuth';
@@ -158,6 +159,24 @@ export async function fetchReadOnlySheetSnapshot(): Promise<{
   };
 
   const vr = data.valueRanges ?? [];
+
+  // Optional 5th tab 'Synthèses' (safe read-only fetch)
+  let syntheses = {};
+  try {
+    const synthUrl = `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(SHEET_RANGES.SYNTHESES)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`;
+    const synthResp = await fetch(synthUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+    });
+    if (synthResp.ok) {
+      const synthJson = (await synthResp.json()) as { values?: unknown[][] };
+      syntheses = parseSynthesisRows(synthJson.values ?? []);
+    }
+  } catch {
+    syntheses = {};
+  }
+
   return {
     spreadsheetId,
     snapshot: {
@@ -165,6 +184,7 @@ export async function fetchReadOnlySheetSnapshot(): Promise<{
       exerciseBank: parseExerciseBankRows(vr[1]?.values ?? []),
       preparation: parsePreparationRows(vr[2]?.values ?? []),
       sessions: parseSessionRows(vr[3]?.values ?? []),
+      syntheses,
     },
   };
 }

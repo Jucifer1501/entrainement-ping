@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import {
   BarChart3,
   Calendar,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -22,7 +23,14 @@ import {
 } from '@/services/sessionSynthesis';
 
 export function HistoriqueModule() {
-  const { sessions, players, exerciseBank } = useApp();
+  const {
+    sessions,
+    players,
+    exerciseBank,
+    savedSyntheses,
+    saveSessionSynthesis,
+    isReadOnly,
+  } = useApp();
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [synthesisSession, setSynthesisSession] =
     useState<ArchivedSessionGroup | null>(null);
@@ -317,10 +325,22 @@ export function HistoriqueModule() {
                   <button
                     type="button"
                     onClick={() => setSynthesisSession(group)}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-300 transition hover:bg-amber-500/25 active:scale-95"
-                    title="Générer une synthèse prête à copier-coller pour les participants"
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition active:scale-95 ${
+                      savedSyntheses[group.key]
+                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                        : 'border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                    }`}
+                    title={
+                      savedSyntheses[group.key]
+                        ? 'Consulter ou modifier la synthèse sauvegardée'
+                        : 'Générer une synthèse prête à copier-coller pour les participants'
+                    }
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
+                    {savedSyntheses[group.key] ? (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
                     Synthèse
                   </button>
                   <button
@@ -380,6 +400,15 @@ export function HistoriqueModule() {
         <SessionSynthesisModal
           session={synthesisSession}
           exercisesBank={exerciseBank.exercises}
+          savedSynthesis={savedSyntheses[synthesisSession.key]}
+          isReadOnly={isReadOnly}
+          onSave={(text) =>
+            saveSessionSynthesis(
+              synthesisSession.key,
+              synthesisSession.date,
+              text
+            )
+          }
           onClose={() => setSynthesisSession(null)}
         />
       )}

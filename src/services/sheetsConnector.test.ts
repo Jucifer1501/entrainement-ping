@@ -9,6 +9,7 @@ import {
   parsePlayersRows,
   parsePreparationRows,
   parseSessionRows,
+  parseSynthesisRows,
 } from './sheetsConnector';
 
 describe('sheetsConnector parsers & range helpers', () => {
@@ -130,5 +131,17 @@ describe('sheetsConnector parsers & range helpers', () => {
     expect(prep[2]?.groupeCible).toBe('Groupe B (Débutants)');
     expect(prep[2]?.order).toBe(2);
     expect(normalizeGroupeCible('Groupe B')).toBe('Groupe B (Débutants)');
+  });
+
+  it('parses saved syntheses from Synthèses!A2:D500 with rowIndex', () => {
+    const map = parseSynthesisRows([
+      ['SESS-20261211-01', '11/12/2026', 'Synthèse courte prête pour WhatsApp.', '2026-12-11T12:00:00Z'],
+      [],
+      ['DATE-2026-12-04', '2026-12-04', 'Deuxième synthèse sauvegardée.', '2026-12-04T21:30:00Z'],
+    ]);
+    expect(Object.keys(map)).toEqual(['SESS-20261211-01', 'DATE-2026-12-04']);
+    expect(map['SESS-20261211-01']?.rowIndex).toBe(2);
+    expect(map['SESS-20261211-01']?.date).toBe('2026-12-11');
+    expect(map['DATE-2026-12-04']?.rowIndex).toBe(4);
   });
 });

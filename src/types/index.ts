@@ -122,6 +122,14 @@ export interface SessionLogRow {
   sessionId: string; // col I (ID_Session)
 }
 
+export interface SavedSynthesis {
+  sessionKey: string; // ID_Session or DATE-YYYY-MM-DD
+  date: string;
+  text: string;
+  updatedAt: string;
+  rowIndex?: number;
+}
+
 export type PairingMode = 'HOMOGENE' | 'OPPOSITION_STYLES';
 export type OddMode = 'GROUPE_3' | 'PANIER_BALLES';
 
@@ -220,6 +228,14 @@ export type OutboxAction =
       retryCount: number;
       lastError?: string;
       payload: PreparationItem[];
+    }
+  | {
+      id: string;
+      type: 'SAVE_SYNTHESIS';
+      createdAt: string;
+      retryCount: number;
+      lastError?: string;
+      payload: SavedSynthesis;
     };
 
 export type AppTab = 'effectif' | 'exercices' | 'live' | 'cloture' | 'historique';

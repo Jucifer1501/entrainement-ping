@@ -23,6 +23,7 @@ import type {
   Player,
   PlayerInput,
   PreparationItem,
+  SavedSynthesis,
   SessionClosurePayload,
   SessionLogRow,
   SyncStatus,
@@ -36,6 +37,7 @@ import {
   computeNextCode,
   fetchAllSheetData,
   savePreparationToSheet,
+  saveSynthesisToSheet,
   updateExerciseInSheet,
   updatePlayerInSheet,
   type FullSheetSnapshot,
@@ -76,6 +78,7 @@ interface AppContextValue {
   exerciseBank: ExerciseBankData;
   preparation: PreparationItem[];
   sessions: SessionLogRow[];
+  savedSyntheses: Record<string, SavedSynthesis>;
 
   // Attendance & Pairings
   presentPlayerIds: string[];
@@ -120,6 +123,11 @@ interface AppContextValue {
   addExercise: (input: ExerciseInput) => Promise<void>;
   updateExercise: (exercise: Exercise) => Promise<void>;
   savePreparation: (items: PreparationItem[]) => Promise<void>;
+  saveSessionSynthesis: (
+    sessionKey: string,
+    date: string,
+    text: string
+  ) => Promise<void>;
   archiveSession: (payload: SessionClosurePayload) => Promise<{
     queued: boolean;
     alreadyArchived?: boolean;
@@ -163,6 +171,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     useState<ExerciseBankData>(EMPTY_EXERCISE_BANK);
   const [preparation, setPreparation] = useState<PreparationItem[]>([]);
   const [sessions, setSessions] = useState<SessionLogRow[]>([]);
+  const [savedSyntheses, setSavedSyntheses] = useState<
+    Record<string, SavedSynthesis>
+  >({});
   const [dataSource, setDataSource] = useState<DataSource>('empty');
 
   // Attendance & Pairings
@@ -231,6 +242,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setExerciseBank(snapshot.exerciseBank);
       setPreparation(snapshot.preparation);
       setSessions(snapshot.sessions);
+      setSavedSyntheses(snapshot.syntheses ?? {});
       setDataSource('google');
       setLastSyncedAt(nowIso);
 
@@ -246,6 +258,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         exerciseBank: snapshot.exerciseBank,
         preparation: snapshot.preparation,
         sessions: snapshot.sessions,
+        syntheses: snapshot.syntheses ?? {},
       });
       localCache.saveLastSynced(nowIso);
     },
@@ -373,6 +386,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               case 'SAVE_PREPARATION':
                 await savePreparationToSheet(action.payload);
                 break;
+              case 'SAVE_SYNTHESIS':
+                await saveSynthesisToSheet(action.payload);
+                break;
               case 'CLOSE_SESSION':
                 await closeSessionAtomic(action.payload);
                 break;
@@ -438,6 +454,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setExerciseBank(cachedGoogle.exerciseBank);
         setPreparation(cachedGoogle.preparation);
         setSessions(cachedGoogle.sessions);
+        setSavedSyntheses(cachedGoogle.syntheses ?? {});
         setLastSyncedAt(cachedGoogle.syncedAt);
         const validIds = new Set(cachedGoogle.players.map((p) => p.id));
         setPresentPlayerIds(cachedPresent.filter((id) => validIds.has(id)));
@@ -499,6 +516,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       exerciseBank,
       preparation,
       sessions,
+      syntheses: savedSyntheses,
     });
   }, [
     hydrated,
@@ -507,6 +525,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     exerciseBank,
     preparation,
     sessions,
+    savedSyntheses,
     lastSyncedAt,
   ]);
 
@@ -752,6 +771,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setExerciseBank(EMPTY_EXERCISE_BANK);
       setPreparation([]);
       setSessions([]);
+      setSavedSyntheses({});
       setPresentPlayerIds([]);
       setDataSource('empty');
       pushToast('info', 'Déconnecté du mode lecture seule.');
@@ -1075,6 +1095,71 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [blockIfReadOnly, pushToast]
   );
 
+  const saveSessionSynthesis = useCallback(
+    async (sessionKey: string, date: string, text: string) => {
+      if (blockIfReadOnly()) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      const entry: SavedSynthesis = {
+        sessionKey,
+        date,
+        text: trimmed,
+        updatedAt: new Date().toISOString(),
+        rowIndex: savedSyntheses[sessionKey]?.rowIndex,
+      };
+
+      setSavedSyntheses((prev) => ({
+        ...prev,
+        [sessionKey]: entry,
+      }));
+
+      if (!googleAuth.isSignedIn() || !navigator.onLine) {
+        setOutbox(
+          outboxQueue.enqueue({
+            id: generateActionId(),
+            type: 'SAVE_SYNTHESIS',
+            createdAt: entry.updatedAt,
+            retryCount: 0,
+            payload: entry,
+          })
+        );
+        pushToast(
+          'warning',
+          'Synthèse enregistrée hors-ligne (synchronisée dans l’onglet Synthèses au retour du réseau).'
+        );
+        return;
+      }
+
+      try {
+        const saved = await saveSynthesisToSheet(entry);
+        setSavedSyntheses((prev) => ({
+          ...prev,
+          [sessionKey]: saved,
+        }));
+        pushToast('success', 'Synthèse sauvegardée dans Google Sheets (onglet Synthèses).');
+      } catch (err) {
+        const detail =
+          err instanceof Error ? err.message : 'Erreur réseau';
+        setOutbox(
+          outboxQueue.enqueue({
+            id: generateActionId(),
+            type: 'SAVE_SYNTHESIS',
+            createdAt: entry.updatedAt,
+            retryCount: 1,
+            lastError: detail,
+            payload: entry,
+          })
+        );
+        pushToast(
+          'warning',
+          `Synthèse sauvegardée localement (file d'attente) — ${detail}`
+        );
+      }
+    },
+    [blockIfReadOnly, pushToast, savedSyntheses]
+  );
+
   const applyLocalClosureOptimistically = useCallback(
     (payload: SessionClosurePayload) => {
       const completed = payload.exercises.filter((e) => e.completed);
@@ -1258,6 +1343,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     exerciseBank,
     preparation,
     sessions,
+    savedSyntheses,
     presentPlayerIds,
     presentPlayers,
     presentSpecialPlayers,
@@ -1296,6 +1382,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     addExercise,
     updateExercise,
     savePreparation,
+    saveSessionSynthesis,
     archiveSession,
     toasts,
     pushToast,
