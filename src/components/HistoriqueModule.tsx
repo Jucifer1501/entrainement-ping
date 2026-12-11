@@ -9,28 +9,26 @@ import {
   Clock,
   Flame,
   History,
+  Sparkles,
   Trophy,
   Users,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { RubberBadge } from '@/components/ui/Badges';
-import type { SessionLogRow } from '@/types';
-
-interface GroupedSession {
-  key: string;
-  sessionId: string;
-  date: string;
-  totalMinutes: number;
-  participants: string[];
-  rows: SessionLogRow[];
-}
+import { SessionSynthesisModal } from '@/components/SessionSynthesisModal';
+import {
+  computeWallClockMinutes,
+  type ArchivedSessionGroup,
+} from '@/services/sessionSynthesis';
 
 export function HistoriqueModule() {
-  const { sessions, players } = useApp();
+  const { sessions, players, exerciseBank } = useApp();
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [synthesisSession, setSynthesisSession] =
+    useState<ArchivedSessionGroup | null>(null);
 
-  const groupedSessions = useMemo<GroupedSession[]>(() => {
-    const map = new Map<string, GroupedSession>();
+  const groupedSessions = useMemo<ArchivedSessionGroup[]>(() => {
+    const map = new Map<string, ArchivedSessionGroup>();
 
     for (const row of sessions) {
       const key = row.sessionId || `DATE-${row.date}`;
@@ -45,7 +43,6 @@ export function HistoriqueModule() {
           rows: [row],
         });
       } else {
-        existing.totalMinutes += row.durationMin;
         existing.rows.push(row);
         for (const p of row.participants) {
           if (!existing.participants.includes(p)) {
@@ -55,9 +52,12 @@ export function HistoriqueModule() {
       }
     }
 
-    return Array.from(map.values()).sort((a, b) =>
-      b.date.localeCompare(a.date)
-    );
+    return Array.from(map.values())
+      .map((group) => ({
+        ...group,
+        totalMinutes: computeWallClockMinutes(group.rows),
+      }))
+      .sort((a, b) => b.date.localeCompare(a.date));
   }, [sessions]);
 
   const totalVolumeMinutes = useMemo(
@@ -281,12 +281,12 @@ export function HistoriqueModule() {
               key={group.key}
               className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60"
             >
-              <button
-                type="button"
-                onClick={() => setExpandedKey(isOpen ? null : group.key)}
-                className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-zinc-900"
-              >
-                <div className="min-w-0">
+              <div className="flex items-center justify-between gap-2 p-4 hover:bg-zinc-900">
+                <button
+                  type="button"
+                  onClick={() => setExpandedKey(isOpen ? null : group.key)}
+                  className="min-w-0 flex-1 text-left"
+                >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1.5 text-sm font-bold text-white">
                       <Calendar className="h-4 w-4 text-amber-400" />
@@ -311,14 +311,32 @@ export function HistoriqueModule() {
                       {group.participants.join(', ')}
                     </p>
                   )}
-                </div>
+                </button>
 
-                {isOpen ? (
-                  <ChevronUp className="h-5 w-5 shrink-0 text-zinc-400" />
-                ) : (
-                  <ChevronDown className="h-5 w-5 shrink-0 text-zinc-400" />
-                )}
-              </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSynthesisSession(group)}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-300 transition hover:bg-amber-500/25 active:scale-95"
+                    title="Générer une synthèse prête à copier-coller pour les participants"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Synthèse
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedKey(isOpen ? null : group.key)}
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white"
+                    aria-label={isOpen ? 'Replier' : 'Déplier'}
+                  >
+                    {isOpen ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
 
               {isOpen && (
                 <div className="space-y-2 border-t border-zinc-800 bg-zinc-950/70 p-4">
@@ -357,6 +375,14 @@ export function HistoriqueModule() {
           </div>
         )}
       </section>
+
+      {synthesisSession && (
+        <SessionSynthesisModal
+          session={synthesisSession}
+          exercisesBank={exerciseBank.exercises}
+          onClose={() => setSynthesisSession(null)}
+        />
+      )}
     </div>
   );
 }

@@ -10,10 +10,13 @@ import {
   Fingerprint,
   Layers,
   RefreshCw,
+  Sparkles,
   Users,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { GroupeBadge } from '@/components/ui/Badges';
+import { SessionSynthesisModal } from '@/components/SessionSynthesisModal';
+import type { ArchivedSessionGroup } from '@/services/sessionSynthesis';
 import type { SessionClosureExercise } from '@/types';
 
 export function ClotureModule() {
@@ -42,7 +45,9 @@ export function ClotureModule() {
     sessionId: string;
     queued: boolean;
     alreadyArchived?: boolean;
+    sessionGroup: ArchivedSessionGroup;
   } | null>(null);
+  const [synthesisOpen, setSynthesisOpen] = useState(false);
 
   // Sync initial checklist from current preparation + present players
   useEffect(() => {
@@ -140,6 +145,37 @@ export function ClotureModule() {
     if (completedItems.length === 0) return;
     setArchiving(true);
     const sessionKey = activeSessionId;
+    const archivedGroup: ArchivedSessionGroup = {
+      key: sessionKey,
+      sessionId: sessionKey,
+      date,
+      totalMinutes,
+      participants: selectedPlayers.map((p) => p.name),
+      rows: completedItems.map((exo, idx) => {
+        const groupTag =
+          exo.groupeCible && exo.groupeCible !== 'Tous'
+            ? `[${exo.groupeCible}]`
+            : '';
+        const trimmed = exo.details.trim();
+        const formattedDetails =
+          groupTag && !trimmed.startsWith(groupTag)
+            ? trimmed
+              ? `${groupTag} ${trimmed}`
+              : groupTag
+            : trimmed;
+        return {
+          rowIndex: 7 + idx,
+          date,
+          order: exo.slotOrder ?? idx + 1,
+          axis: exo.axis,
+          exerciseName: exo.exerciseName,
+          durationMin: exo.durationMin,
+          details: formattedDetails,
+          participants: selectedPlayers.map((p) => p.name),
+          sessionId: sessionKey,
+        };
+      }),
+    };
     try {
       const result = await archiveSession({
         sessionId: sessionKey,
@@ -152,6 +188,7 @@ export function ClotureModule() {
         sessionId: sessionKey,
         queued: result.queued,
         alreadyArchived: result.alreadyArchived,
+        sessionGroup: archivedGroup,
       });
     } finally {
       setArchiving(false);
@@ -206,13 +243,23 @@ export function ClotureModule() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('historique')}
-              className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
-            >
-              Voir l’Historique
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSynthesisOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-black text-zinc-950 shadow-md shadow-amber-500/20 hover:bg-amber-400"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Générer la synthèse à partager
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('historique')}
+                className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
+              >
+                Voir l’Historique
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -431,6 +478,14 @@ export function ClotureModule() {
           </button>
         )}
       </div>
+
+      {synthesisOpen && archivedResult && (
+        <SessionSynthesisModal
+          session={archivedResult.sessionGroup}
+          exercisesBank={exerciseBank.exercises}
+          onClose={() => setSynthesisOpen(false)}
+        />
+      )}
     </div>
   );
 }
