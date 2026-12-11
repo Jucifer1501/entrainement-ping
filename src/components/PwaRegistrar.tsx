@@ -26,9 +26,28 @@ export function PwaRegistrar() {
       return;
     }
 
+    let refreshing = false;
+    const handleControllerChange = () => {
+      if (refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    };
+
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    if (hadController) {
+      navigator.serviceWorker.addEventListener(
+        'controllerchange',
+        handleControllerChange
+      );
+    }
+
     const register = async () => {
       try {
-        await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+        const reg = await navigator.serviceWorker.register('/sw.js', {
+          scope: '/',
+          updateViaCache: 'none',
+        });
+        void reg.update();
       } catch (err) {
         console.warn('[PWA] Service Worker registration failed:', err);
       }
@@ -36,9 +55,21 @@ export function PwaRegistrar() {
 
     if (document.readyState === 'complete') {
       void register();
+      return () => {
+        navigator.serviceWorker.removeEventListener(
+          'controllerchange',
+          handleControllerChange
+        );
+      };
     } else {
       window.addEventListener('load', register, { once: true });
-      return () => window.removeEventListener('load', register);
+      return () => {
+        window.removeEventListener('load', register);
+        navigator.serviceWorker.removeEventListener(
+          'controllerchange',
+          handleControllerChange
+        );
+      };
     }
   }, []);
 

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'pingcoach-v3';
+const CACHE_VERSION = 'pingcoach-v4';
 const APP_SHELL_URLS = [
   '/',
   '/manifest.json',
@@ -81,9 +81,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with offline cache fallback for HTML navigations
+  // Network-first (bypassing stale HTTP cache for navigations) with offline cache fallback
   event.respondWith(
-    fetch(request)
+    fetch(
+      request.mode === 'navigate'
+        ? new Request(request.url, { cache: 'no-cache' })
+        : request
+    )
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();
