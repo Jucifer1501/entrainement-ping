@@ -163,7 +163,15 @@ export const outboxQueue = {
                   item.payload.sessionKey === action.payload.sessionKey
                 )
             )
-          : existing;
+          : action.type === 'UPDATE_ARCHIVED_SESSION'
+            ? existing.filter(
+                (item) =>
+                  !(
+                    item.type === 'UPDATE_ARCHIVED_SESSION' &&
+                    item.payload.sessionKey === action.payload.sessionKey
+                  )
+              )
+            : existing;
 
     const next = [...filtered, action];
     writeJson(STORAGE_KEYS.OUTBOX, next);

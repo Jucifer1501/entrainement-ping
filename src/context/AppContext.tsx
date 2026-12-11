@@ -11,6 +11,7 @@ import React, {
 } from 'react';
 import type {
   AppTab,
+  ArchivedSessionUpdatePayload,
   AuthMode,
   DataSource,
   Exercise,
@@ -34,10 +35,15 @@ import {
   addExerciseToSheet,
   addPlayerToSheet,
   closeSessionAtomic,
+  computeExerciseRowDeltas,
   computeNextCode,
+  computeParticipantDeltas,
   fetchAllSheetData,
+  formatArchivedExerciseDetails,
   savePreparationToSheet,
   saveSynthesisToSheet,
+  sessionRowKey,
+  updateArchivedSessionInSheet,
   updateExerciseInSheet,
   updatePlayerInSheet,
   type FullSheetSnapshot,
@@ -127,6 +133,9 @@ interface AppContextValue {
     sessionKey: string,
     date: string,
     text: string
+  ) => Promise<void>;
+  updateArchivedSession: (
+    payload: ArchivedSessionUpdatePayload
   ) => Promise<void>;
   archiveSession: (payload: SessionClosurePayload) => Promise<{
     queued: boolean;
@@ -388,6 +397,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 break;
               case 'SAVE_SYNTHESIS':
                 await saveSynthesisToSheet(action.payload);
+                break;
+              case 'UPDATE_ARCHIVED_SESSION':
+                await updateArchivedSessionInSheet(action.payload);
                 break;
               case 'CLOSE_SESSION':
                 await closeSessionAtomic(action.payload);
@@ -1160,6 +1172,152 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [blockIfReadOnly, pushToast, savedSyntheses]
   );
 
+  const applyLocalArchivedSessionUpdate = useCallback(
+    (payload: ArchivedSessionUpdatePayload) => {
+      const oldSessionRows = sessions.filter(
+        (r) => sessionRowKey(r) === payload.sessionKey
+      );
+      const oldParticipants = Array.from(
+        new Set(oldSessionRows.flatMap((r) => r.participants))
+      );
+
+      // Update sessions list preserving position
+      setSessions((prev) => {
+        let insertIndex = -1;
+        const kept: SessionLogRow[] = [];
+        for (const r of prev) {
+          if (sessionRowKey(r) === payload.sessionKey) {
+            if (insertIndex === -1) insertIndex = kept.length;
+            continue;
+          }
+          kept.push(r);
+        }
+        if (insertIndex === -1) insertIndex = kept.length;
+
+        const replacement: SessionLogRow[] = payload.exercises.map(
+          (exo, idx) => ({
+            rowIndex: 7 + insertIndex + idx,
+            date: payload.date,
+            order: exo.order > 0 ? exo.order : idx + 1,
+            axis: exo.axis,
+            exerciseName: exo.exerciseName,
+            durationMin: exo.durationMin,
+            details: formatArchivedExerciseDetails(
+              exo.details,
+              exo.groupeCible
+            ),
+            participants: payload.participants,
+            sessionId: payload.sessionId,
+          })
+        );
+
+        const combined = [
+          ...kept.slice(0, insertIndex),
+          ...replacement,
+          ...kept.slice(insertIndex),
+        ];
+        return combined.map((row, idx) => ({ ...row, rowIndex: 7 + idx }));
+      });
+
+      // Adjust Banque Exo counters locally
+      const exoDeltas = computeExerciseRowDeltas(
+        oldSessionRows,
+        payload.exercises,
+        exerciseBank.exercises
+      );
+      if (exoDeltas.size > 0) {
+        setExerciseBank((prev) => ({
+          ...prev,
+          exercises: prev.exercises.map((e) => {
+            const delta = exoDeltas.get(e.rowIndex);
+            return delta
+              ? { ...e, nbRealises: Math.max(0, e.nbRealises + delta) }
+              : e;
+          }),
+        }));
+      }
+
+      // Adjust Profils joueurs counters locally
+      const playerDeltas = computeParticipantDeltas(
+        oldParticipants,
+        payload.participants,
+        players
+      );
+      if (playerDeltas.size > 0) {
+        setPlayers((prev) =>
+          prev.map((p) => {
+            const delta = playerDeltas.get(p.rowIndex);
+            return delta
+              ? { ...p, participations: Math.max(0, p.participations + delta) }
+              : p;
+          })
+        );
+      }
+    },
+    [exerciseBank.exercises, players, sessions]
+  );
+
+  const updateArchivedSession = useCallback(
+    async (payload: ArchivedSessionUpdatePayload) => {
+      if (blockIfReadOnly()) return;
+      if (payload.exercises.length === 0) {
+        pushToast('warning', 'Une séance doit contenir au moins un exercice.');
+        return;
+      }
+
+      applyLocalArchivedSessionUpdate(payload);
+
+      if (!googleAuth.isSignedIn() || !navigator.onLine) {
+        setOutbox(
+          outboxQueue.enqueue({
+            id: generateActionId(),
+            type: 'UPDATE_ARCHIVED_SESSION',
+            createdAt: new Date().toISOString(),
+            retryCount: 0,
+            payload,
+          })
+        );
+        pushToast(
+          'warning',
+          'Séance corrigée hors-ligne (synchronisée dans Google Sheets au retour du réseau).'
+        );
+        return;
+      }
+
+      try {
+        const refreshed = await updateArchivedSessionInSheet(payload);
+        applyFetchedSnapshot(getConfiguredSpreadsheetId(), refreshed);
+        pushToast(
+          'success',
+          'Séance corrigée dans Google Sheets (compteurs ajustés).'
+        );
+      } catch (err) {
+        const detail =
+          err instanceof Error ? err.message : 'Erreur réseau';
+        setOutbox(
+          outboxQueue.enqueue({
+            id: generateActionId(),
+            type: 'UPDATE_ARCHIVED_SESSION',
+            createdAt: new Date().toISOString(),
+            retryCount: 1,
+            lastError: detail,
+            payload,
+          })
+        );
+        pushToast(
+          'warning',
+          `Correction enregistrée localement (file d'attente) — ${detail}`
+        );
+      }
+    },
+    [
+      applyFetchedSnapshot,
+      applyLocalArchivedSessionUpdate,
+      blockIfReadOnly,
+      pushToast,
+    ]
+  );
+
   const applyLocalClosureOptimistically = useCallback(
     (payload: SessionClosurePayload) => {
       const completed = payload.exercises.filter((e) => e.completed);
@@ -1383,6 +1541,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateExercise,
     savePreparation,
     saveSessionSynthesis,
+    updateArchivedSession,
     archiveSession,
     toasts,
     pushToast,

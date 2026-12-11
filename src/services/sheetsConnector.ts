@@ -1,5 +1,6 @@
 import type {
   ActiveStatus,
+  ArchivedSessionUpdatePayload,
   BasketSuitability,
   Exercise,
   ExerciseBankData,
@@ -1027,4 +1028,278 @@ export async function saveSynthesisToSheet(
     updatedAt,
     rowIndex: targetRow,
   };
+}
+
+// ============================================================================
+// Pure helpers for editing archived sessions (exported for unit tests)
+// ============================================================================
+
+export function sessionRowKey(row: Pick<SessionLogRow, 'sessionId' | 'date'>): string {
+  return row.sessionId.trim() || `DATE-${row.date}`;
+}
+
+export function formatArchivedExerciseDetails(
+  details: string,
+  groupeCible: string | undefined
+): string {
+  const trimmed = details.trim();
+  const withoutExistingTag = trimmed.replace(
+    /^\[(Groupe A \(Confirmés\)|Groupe B \(Débutants\))\]\s*/i,
+    ''
+  );
+  if (!groupeCible || groupeCible === 'Tous') {
+    return withoutExistingTag;
+  }
+  const tag = `[${groupeCible}]`;
+  return withoutExistingTag ? `${tag} ${withoutExistingTag}` : tag;
+}
+
+/**
+ * Rebuilds the contiguous B7:I table for 'Séances' after replacing one session's rows,
+ * padding any freed trailing rows with empty strings so columns K+ are NEVER shifted or touched.
+ */
+export function buildUpdatedSessionsMatrix(
+  allExistingSessions: readonly SessionLogRow[],
+  targetSessionKey: string,
+  replacementRows: Array<Array<string | number>>
+): {
+  matrix: Array<Array<string | number>>;
+  endRow1Based: number;
+} {
+  let insertIndex = -1;
+  const keptRows: Array<Array<string | number>> = [];
+
+  for (const row of allExistingSessions) {
+    if (sessionRowKey(row) === targetSessionKey) {
+      if (insertIndex === -1) {
+        insertIndex = keptRows.length;
+      }
+      continue;
+    }
+    keptRows.push([
+      row.date,
+      row.order,
+      row.axis,
+      row.exerciseName,
+      row.durationMin,
+      row.details,
+      row.participants.join(', '),
+      row.sessionId,
+    ]);
+  }
+
+  if (insertIndex === -1) {
+    insertIndex = keptRows.length;
+  }
+
+  const combined = [
+    ...keptRows.slice(0, insertIndex),
+    ...replacementRows,
+    ...keptRows.slice(insertIndex),
+  ];
+
+  // Calculate highest existing 1-based row index so shrinking a session clears leftover cells ONLY in B:I
+  const highestExistingRow = allExistingSessions.reduce(
+    (max, r) => Math.max(max, r.rowIndex),
+    6
+  );
+  const newEndRow = 6 + combined.length;
+  const finalEndRow = Math.max(highestExistingRow, newEndRow);
+  const totalRowCount = Math.max(0, finalEndRow - 6);
+
+  const matrix = [...combined];
+  while (matrix.length < totalRowCount) {
+    matrix.push(['', '', '', '', '', '', '', '']);
+  }
+
+  return {
+    matrix,
+    endRow1Based: finalEndRow,
+  };
+}
+
+/**
+ * Computes exact +1 / -1 adjustments for 'Banque Exo'!H{row} when exercises in an archived session are modified.
+ */
+export function computeExerciseRowDeltas(
+  oldRows: readonly SessionLogRow[],
+  newExercises: readonly {
+    exerciseId: string;
+    exerciseRowIndex: number | null;
+    exerciseName: string;
+  }[],
+  bankExercises: readonly Exercise[]
+): Map<number, number> {
+  const findRow = (
+    name: string,
+    id?: string,
+    explicitRow?: number | null
+  ): number | null => {
+    if (explicitRow !== undefined && explicitRow !== null && explicitRow >= 6) {
+      return explicitRow;
+    }
+    const lowerName = name.trim().toLowerCase();
+    if (id) {
+      const exact = bankExercises.find(
+        (b) => b.id === id && b.name.trim().toLowerCase() === lowerName
+      );
+      if (exact) return exact.rowIndex;
+    }
+    const byName = bankExercises.find(
+      (b) => b.name.trim().toLowerCase() === lowerName
+    );
+    if (byName) return byName.rowIndex;
+    if (id) {
+      const byId = bankExercises.find((b) => b.id === id);
+      if (byId) return byId.rowIndex;
+    }
+    return null;
+  };
+
+  const oldSet = new Set<number>();
+  for (const r of oldRows) {
+    const rowIdx = findRow(r.exerciseName);
+    if (rowIdx !== null) oldSet.add(rowIdx);
+  }
+
+  const newSet = new Set<number>();
+  for (const e of newExercises) {
+    const rowIdx = findRow(e.exerciseName, e.exerciseId, e.exerciseRowIndex);
+    if (rowIdx !== null) newSet.add(rowIdx);
+  }
+
+  const deltas = new Map<number, number>();
+  for (const rowIdx of oldSet) {
+    if (!newSet.has(rowIdx)) {
+      deltas.set(rowIdx, -1);
+    }
+  }
+  for (const rowIdx of newSet) {
+    if (!oldSet.has(rowIdx)) {
+      deltas.set(rowIdx, 1);
+    }
+  }
+  return deltas;
+}
+
+/**
+ * Computes exact +1 / -1 adjustments for 'Profils joueurs'!H{row} when participants of an archived session are edited.
+ */
+export function computeParticipantDeltas(
+  oldParticipantNames: readonly string[],
+  newParticipantNames: readonly string[],
+  players: readonly Player[]
+): Map<number, number> {
+  const normalize = (s: string) => s.trim().toLowerCase();
+  const oldSet = new Set(oldParticipantNames.map(normalize).filter(Boolean));
+  const newSet = new Set(newParticipantNames.map(normalize).filter(Boolean));
+
+  const deltas = new Map<number, number>();
+  for (const player of players) {
+    if (player.rowIndex < 4) continue;
+    const key = normalize(player.name);
+    const wasIn = oldSet.has(key);
+    const isIn = newSet.has(key);
+    if (wasIn && !isIn) {
+      deltas.set(player.rowIndex, -1);
+    } else if (!wasIn && isIn) {
+      deltas.set(player.rowIndex, 1);
+    }
+  }
+  return deltas;
+}
+
+/**
+ * Atomically updates an archived session in 'Séances'!B7:I{endRow} (NEVER touching columns K+)
+ * and adjusts 'Banque Exo'!H and 'Profils joueurs'!H counters accordingly.
+ */
+export async function updateArchivedSessionInSheet(
+  payload: ArchivedSessionUpdatePayload
+): Promise<FullSheetSnapshot> {
+  if (payload.exercises.length === 0) {
+    throw new Error('Une séance doit contenir au moins un exercice.');
+  }
+
+  const snapshot = await fetchAllSheetData();
+  const oldSessionRows = snapshot.sessions.filter(
+    (r) => sessionRowKey(r) === payload.sessionKey
+  );
+
+  const oldParticipants = Array.from(
+    new Set(oldSessionRows.flatMap((r) => r.participants))
+  );
+  const participantsLabel = payload.participants.join(', ');
+
+  const replacementRows = payload.exercises.map((exo, idx) => [
+    payload.date,
+    exo.order > 0 ? exo.order : idx + 1,
+    exo.axis,
+    exo.exerciseName,
+    exo.durationMin,
+    formatArchivedExerciseDetails(exo.details, exo.groupeCible),
+    participantsLabel,
+    payload.sessionId,
+  ]);
+
+  const { matrix, endRow1Based } = buildUpdatedSessionsMatrix(
+    snapshot.sessions,
+    payload.sessionKey,
+    replacementRows
+  );
+
+  if (endRow1Based > 500) {
+    throw new Error('Plage Séances (B7:I500) pleine.');
+  }
+
+  const batchData: Array<{
+    range: string;
+    values: Array<Array<string | number>>;
+  }> = [
+    {
+      range: `'${SHEET_NAMES.SESSIONS}'!B7:I${endRow1Based}`,
+      values: matrix,
+    },
+  ];
+
+  // Adjust Banque Exo!H (+1 for added exercises, -1 for removed exercises)
+  const exoDeltas = computeExerciseRowDeltas(
+    oldSessionRows,
+    payload.exercises,
+    snapshot.exerciseBank.exercises
+  );
+  for (const bankExo of snapshot.exerciseBank.exercises) {
+    const delta = exoDeltas.get(bankExo.rowIndex);
+    if (delta && bankExo.rowIndex >= 6) {
+      batchData.push({
+        range: `'${SHEET_NAMES.EXERCISES}'!H${bankExo.rowIndex}`,
+        values: [[Math.max(0, bankExo.nbRealises + delta)]],
+      });
+    }
+  }
+
+  // Adjust Profils joueurs!H (+1 for added players, -1 for removed players)
+  const playerDeltas = computeParticipantDeltas(
+    oldParticipants,
+    payload.participants,
+    snapshot.players
+  );
+  for (const player of snapshot.players) {
+    const delta = playerDeltas.get(player.rowIndex);
+    if (delta && player.rowIndex >= 4) {
+      batchData.push({
+        range: `'${SHEET_NAMES.PLAYERS}'!H${player.rowIndex}`,
+        values: [[Math.max(0, player.participations + delta)]],
+      });
+    }
+  }
+
+  await sheetsFetch('/values:batchUpdate', {
+    method: 'POST',
+    body: JSON.stringify({
+      valueInputOption: 'USER_ENTERED',
+      data: batchData,
+    }),
+  });
+
+  return fetchAllSheetData();
 }

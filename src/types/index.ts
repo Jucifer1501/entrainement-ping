@@ -174,6 +174,27 @@ export interface SessionClosurePayload {
   exercises: SessionClosureExercise[];
 }
 
+export interface ArchivedSessionEditExercise {
+  exerciseId: string;
+  exerciseRowIndex: number | null;
+  axis: string;
+  exerciseName: string;
+  durationMin: number;
+  details: string;
+  groupeCible: GroupeCible;
+  order: number;
+}
+
+export interface ArchivedSessionUpdatePayload {
+  /** Original grouping key: sessionId if present, otherwise "DATE-YYYY-MM-DD" */
+  sessionKey: string;
+  /** Session ID written in col I (preserved or generated if legacy) */
+  sessionId: string;
+  date: string;
+  participants: string[];
+  exercises: ArchivedSessionEditExercise[];
+}
+
 export type OutboxAction =
   | {
       id: string;
@@ -236,6 +257,14 @@ export type OutboxAction =
       retryCount: number;
       lastError?: string;
       payload: SavedSynthesis;
+    }
+  | {
+      id: string;
+      type: 'UPDATE_ARCHIVED_SESSION';
+      createdAt: string;
+      retryCount: number;
+      lastError?: string;
+      payload: ArchivedSessionUpdatePayload;
     };
 
 export type AppTab = 'effectif' | 'exercices' | 'live' | 'cloture' | 'historique';

@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Edit3,
   Flame,
   History,
   Sparkles,
@@ -17,6 +18,7 @@ import {
 import { useApp } from '@/context/AppContext';
 import { RubberBadge } from '@/components/ui/Badges';
 import { SessionSynthesisModal } from '@/components/SessionSynthesisModal';
+import { EditArchivedSessionModal } from '@/components/EditArchivedSessionModal';
 import {
   computeWallClockMinutes,
   type ArchivedSessionGroup,
@@ -29,10 +31,13 @@ export function HistoriqueModule() {
     exerciseBank,
     savedSyntheses,
     saveSessionSynthesis,
+    updateArchivedSession,
     isReadOnly,
   } = useApp();
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [synthesisSession, setSynthesisSession] =
+    useState<ArchivedSessionGroup | null>(null);
+  const [editingSession, setEditingSession] =
     useState<ArchivedSessionGroup | null>(null);
 
   const groupedSessions = useMemo<ArchivedSessionGroup[]>(() => {
@@ -322,6 +327,17 @@ export function HistoriqueModule() {
                 </button>
 
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingSession(group)}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-bold text-zinc-200 transition hover:border-amber-400 hover:text-amber-300 active:scale-95"
+                      title="Corriger les exercices, durées ou participants de cette séance"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Modifier</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setSynthesisSession(group)}
@@ -410,6 +426,16 @@ export function HistoriqueModule() {
             )
           }
           onClose={() => setSynthesisSession(null)}
+        />
+      )}
+
+      {editingSession && !isReadOnly && (
+        <EditArchivedSessionModal
+          session={editingSession}
+          exercisesBank={exerciseBank.exercises}
+          players={players}
+          onSave={updateArchivedSession}
+          onClose={() => setEditingSession(null)}
         />
       )}
     </div>

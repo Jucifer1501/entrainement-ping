@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildUpdatedSessionsMatrix,
+  computeExerciseRowDeltas,
   computeNextCode,
+  computeParticipantDeltas,
   findFirstFreeRow,
   normalizeGroupeCible,
   normalizeNiveauCible,
@@ -11,6 +14,7 @@ import {
   parseSessionRows,
   parseSynthesisRows,
 } from './sheetsConnector';
+import { SEED_EXERCISE_BANK, SEED_PLAYERS } from './seedData';
 
 describe('sheetsConnector parsers & range helpers', () => {
   it('parses Banque Exo with interleaved Axis headers and trailing Picot Memo block without mixing them', () => {
@@ -143,5 +147,93 @@ describe('sheetsConnector parsers & range helpers', () => {
     expect(map['SESS-20261211-01']?.rowIndex).toBe(2);
     expect(map['SESS-20261211-01']?.date).toBe('2026-12-11');
     expect(map['DATE-2026-12-04']?.rowIndex).toBe(4);
+  });
+
+  it('rebuilds Séances B7:I matrix cleanly when an archived session shrinks or grows and computes exact counter deltas', () => {
+    const existing = [
+      {
+        rowIndex: 7,
+        date: '2026-12-01',
+        order: 1,
+        axis: 'AXE 1 : Régularité & Déplacements',
+        exerciseName: 'Falkenberg classique (2 RV / 1 CD pivot)',
+        durationMin: 15,
+        details: 'R1',
+        participants: ['Julien M.', 'Thomas R.'],
+        sessionId: 'SESS-1',
+      },
+      {
+        rowIndex: 8,
+        date: '2026-12-01',
+        order: 2,
+        axis: 'AXE 2 : Service & Remise',
+        exerciseName: 'Service court coupé + remise poussette tendue',
+        durationMin: 20,
+        details: 'R2',
+        participants: ['Julien M.', 'Thomas R.'],
+        sessionId: 'SESS-1',
+      },
+      {
+        rowIndex: 9,
+        date: '2026-12-08',
+        order: 1,
+        axis: 'MATCHS & SITUATIONS DE JEU',
+        exerciseName: 'Sets à thème : départ 6-6',
+        durationMin: 20,
+        details: 'R3',
+        participants: ['Camille L.'],
+        sessionId: 'SESS-2',
+      },
+    ];
+
+    // Shrink SESS-1 from 2 exercises to 1 different exercise -> pads 1 empty row strictly in B:I
+    const { matrix, endRow1Based } = buildUpdatedSessionsMatrix(
+      existing,
+      'SESS-1',
+      [
+        [
+          '2026-12-01',
+          1,
+          'AXE 1 : Régularité & Déplacements',
+          'Diagonale CD puis changement ligne',
+          20,
+          'Corrigé',
+          'Julien M., Camille L.',
+          'SESS-1',
+        ],
+      ]
+    );
+
+    expect(endRow1Based).toBe(9);
+    expect(matrix).toHaveLength(3);
+    expect(matrix[0]?.[3]).toBe('Diagonale CD puis changement ligne');
+    expect(matrix[1]?.[7]).toBe('SESS-2'); // SESS-2 preserved intact
+    expect(matrix[2]).toEqual(['', '', '', '', '', '', '', '']); // freed row cleared in B:I only
+
+    // Exercise counter deltas: Falkenberg (-1), Service court (-1), Diagonale (+1)
+    const exoDeltas = computeExerciseRowDeltas(
+      existing.slice(0, 2),
+      [
+        {
+          exerciseId: 'EXO-002',
+          exerciseRowIndex: 8,
+          exerciseName: 'Diagonale CD puis changement ligne',
+        },
+      ],
+      SEED_EXERCISE_BANK.exercises
+    );
+    expect(exoDeltas.get(7)).toBe(-1); // EXO-001 removed
+    expect(exoDeltas.get(10)).toBe(-1); // EXO-003 removed
+    expect(exoDeltas.get(8)).toBe(1); // EXO-002 added
+
+    // Participant deltas: Thomas R. (-1), Camille L. (+1), Julien M. unchanged
+    const playerDeltas = computeParticipantDeltas(
+      ['Julien M.', 'Thomas R.'],
+      ['Julien M.', 'Camille L.'],
+      SEED_PLAYERS
+    );
+    expect(playerDeltas.get(4)).toBeUndefined(); // Julien M. unchanged
+    expect(playerDeltas.get(5)).toBe(-1); // Thomas R. removed
+    expect(playerDeltas.get(6)).toBe(1); // Camille L. added
   });
 });
