@@ -235,5 +235,29 @@ describe('sheetsConnector parsers & range helpers', () => {
     expect(playerDeltas.get(4)).toBeUndefined(); // Julien M. unchanged
     expect(playerDeltas.get(5)).toBe(-1); // Thomas R. removed
     expect(playerDeltas.get(6)).toBe(1); // Camille L. added
+
+    // Deleting an entire session (replacementRows = []) compacts remaining rows & clears freed trailing rows in B:I
+    const deleted = buildUpdatedSessionsMatrix(existing, 'SESS-1', []);
+    expect(deleted.endRow1Based).toBe(9);
+    expect(deleted.matrix[0]?.[7]).toBe('SESS-2');
+    expect(deleted.matrix[1]).toEqual(['', '', '', '', '', '', '', '']);
+    expect(deleted.matrix[2]).toEqual(['', '', '', '', '', '', '', '']);
+
+    // Deletion decrements all exercises and participants from the deleted session
+    const deleteExoDeltas = computeExerciseRowDeltas(
+      existing.slice(0, 2),
+      [],
+      SEED_EXERCISE_BANK.exercises
+    );
+    expect(deleteExoDeltas.get(7)).toBe(-1);
+    expect(deleteExoDeltas.get(10)).toBe(-1);
+
+    const deletePlayerDeltas = computeParticipantDeltas(
+      ['Julien M.', 'Thomas R.'],
+      [],
+      SEED_PLAYERS
+    );
+    expect(deletePlayerDeltas.get(4)).toBe(-1);
+    expect(deletePlayerDeltas.get(5)).toBe(-1);
   });
 });

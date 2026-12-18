@@ -265,6 +265,16 @@ export type OutboxAction =
       retryCount: number;
       lastError?: string;
       payload: ArchivedSessionUpdatePayload;
+    }
+  | {
+      id: string;
+      type: 'DELETE_ARCHIVED_SESSION';
+      createdAt: string;
+      retryCount: number;
+      lastError?: string;
+      payload: {
+        sessionKey: string;
+      };
     };
 
 export type AppTab = 'effectif' | 'exercices' | 'live' | 'cloture' | 'historique';

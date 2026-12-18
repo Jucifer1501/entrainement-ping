@@ -38,6 +38,7 @@ import {
   computeExerciseRowDeltas,
   computeNextCode,
   computeParticipantDeltas,
+  deleteArchivedSessionInSheet,
   fetchAllSheetData,
   formatArchivedExerciseDetails,
   savePreparationToSheet,
@@ -137,6 +138,7 @@ interface AppContextValue {
   updateArchivedSession: (
     payload: ArchivedSessionUpdatePayload
   ) => Promise<void>;
+  deleteArchivedSession: (sessionKey: string) => Promise<void>;
   archiveSession: (payload: SessionClosurePayload) => Promise<{
     queued: boolean;
     alreadyArchived?: boolean;
@@ -400,6 +402,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 break;
               case 'UPDATE_ARCHIVED_SESSION':
                 await updateArchivedSessionInSheet(action.payload);
+                break;
+              case 'DELETE_ARCHIVED_SESSION':
+                await deleteArchivedSessionInSheet(action.payload.sessionKey);
                 break;
               case 'CLOSE_SESSION':
                 await closeSessionAtomic(action.payload);
@@ -1318,6 +1323,119 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
+  const deleteArchivedSession = useCallback(
+    async (sessionKey: string) => {
+      if (blockIfReadOnly()) return;
+
+      const oldSessionRows = sessions.filter(
+        (r) => sessionRowKey(r) === sessionKey
+      );
+      if (oldSessionRows.length === 0) return;
+
+      const oldParticipants = Array.from(
+        new Set(oldSessionRows.flatMap((r) => r.participants))
+      );
+
+      // Optimistic local removal + counter adjustments
+      setSessions((prev) =>
+        prev
+          .filter((r) => sessionRowKey(r) !== sessionKey)
+          .map((row, idx) => ({ ...row, rowIndex: 7 + idx }))
+      );
+
+      setSavedSyntheses((prev) => {
+        if (!(sessionKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[sessionKey];
+        return next;
+      });
+
+      const exoDeltas = computeExerciseRowDeltas(
+        oldSessionRows,
+        [],
+        exerciseBank.exercises
+      );
+      if (exoDeltas.size > 0) {
+        setExerciseBank((prev) => ({
+          ...prev,
+          exercises: prev.exercises.map((e) => {
+            const delta = exoDeltas.get(e.rowIndex);
+            return delta
+              ? { ...e, nbRealises: Math.max(0, e.nbRealises + delta) }
+              : e;
+          }),
+        }));
+      }
+
+      const playerDeltas = computeParticipantDeltas(
+        oldParticipants,
+        [],
+        players
+      );
+      if (playerDeltas.size > 0) {
+        setPlayers((prev) =>
+          prev.map((p) => {
+            const delta = playerDeltas.get(p.rowIndex);
+            return delta
+              ? { ...p, participations: Math.max(0, p.participations + delta) }
+              : p;
+          })
+        );
+      }
+
+      if (!googleAuth.isSignedIn() || !navigator.onLine) {
+        setOutbox(
+          outboxQueue.enqueue({
+            id: generateActionId(),
+            type: 'DELETE_ARCHIVED_SESSION',
+            createdAt: new Date().toISOString(),
+            retryCount: 0,
+            payload: { sessionKey },
+          })
+        );
+        pushToast(
+          'warning',
+          'Séance supprimée hors-ligne (synchronisée dans Google Sheets au retour du réseau).'
+        );
+        return;
+      }
+
+      try {
+        const refreshed = await deleteArchivedSessionInSheet(sessionKey);
+        applyFetchedSnapshot(getConfiguredSpreadsheetId(), refreshed);
+        pushToast(
+          'success',
+          'Séance supprimée de Google Sheets (compteurs mis à jour).'
+        );
+      } catch (err) {
+        const detail =
+          err instanceof Error ? err.message : 'Erreur réseau';
+        setOutbox(
+          outboxQueue.enqueue({
+            id: generateActionId(),
+            type: 'DELETE_ARCHIVED_SESSION',
+            createdAt: new Date().toISOString(),
+            retryCount: 1,
+            lastError: detail,
+            payload: { sessionKey },
+          })
+        );
+        pushToast(
+          'warning',
+          `Suppression enregistrée localement (file d'attente) — ${detail}`
+        );
+      }
+    },
+    [
+      applyFetchedSnapshot,
+      blockIfReadOnly,
+      exerciseBank.exercises,
+      players,
+      pushToast,
+      sessions,
+    ]
+  );
+
   const applyLocalClosureOptimistically = useCallback(
     (payload: SessionClosurePayload) => {
       const completed = payload.exercises.filter((e) => e.completed);
@@ -1542,6 +1660,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     savePreparation,
     saveSessionSynthesis,
     updateArchivedSession,
+    deleteArchivedSession,
     archiveSession,
     toasts,
     pushToast,

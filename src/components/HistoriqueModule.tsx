@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   Calendar,
   CheckCircle2,
@@ -11,7 +12,9 @@ import {
   Edit3,
   Flame,
   History,
+  Loader2,
   Sparkles,
+  Trash2,
   Trophy,
   Users,
 } from 'lucide-react';
@@ -32,6 +35,7 @@ export function HistoriqueModule() {
     savedSyntheses,
     saveSessionSynthesis,
     updateArchivedSession,
+    deleteArchivedSession,
     isReadOnly,
   } = useApp();
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -39,6 +43,23 @@ export function HistoriqueModule() {
     useState<ArchivedSessionGroup | null>(null);
   const [editingSession, setEditingSession] =
     useState<ArchivedSessionGroup | null>(null);
+  const [deletingSession, setDeletingSession] =
+    useState<ArchivedSessionGroup | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
+  const handleConfirmDelete = async () => {
+    if (!deletingSession || deletingBusy) return;
+    setDeletingBusy(true);
+    try {
+      await deleteArchivedSession(deletingSession.key);
+      if (expandedKey === deletingSession.key) {
+        setExpandedKey(null);
+      }
+      setDeletingSession(null);
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
 
   const groupedSessions = useMemo<ArchivedSessionGroup[]>(() => {
     const map = new Map<string, ArchivedSessionGroup>();
@@ -328,15 +349,26 @@ export function HistoriqueModule() {
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   {!isReadOnly && (
-                    <button
-                      type="button"
-                      onClick={() => setEditingSession(group)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-bold text-zinc-200 transition hover:border-amber-400 hover:text-amber-300 active:scale-95"
-                      title="Corriger les exercices, durées ou participants de cette séance"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Modifier</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setEditingSession(group)}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-bold text-zinc-200 transition hover:border-amber-400 hover:text-amber-300 active:scale-95"
+                        title="Corriger les exercices, durées ou participants de cette séance"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Modifier</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingSession(group)}
+                        className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-400 transition hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300 active:scale-95"
+                        title="Supprimer cette séance"
+                        aria-label={`Supprimer la séance du ${group.date}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -437,6 +469,67 @@ export function HistoriqueModule() {
           onSave={updateArchivedSession}
           onClose={() => setEditingSession(null)}
         />
+      )}
+
+      {deletingSession && !isReadOnly && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="w-full max-w-md rounded-t-3xl border border-red-500/35 bg-zinc-950 p-5 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-500/15 text-red-400">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Supprimer la séance du {deletingSession.date} ?
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                  {deletingSession.rows.length} exercice
+                  {deletingSession.rows.length > 1 ? 's' : ''} (
+                  {deletingSession.totalMinutes} min) et{' '}
+                  {deletingSession.participants.length} participant
+                  {deletingSession.participants.length > 1 ? 's' : ''}.
+                </p>
+              </div>
+            </div>
+
+            <p className="mt-3.5 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3 text-xs leading-relaxed text-zinc-300">
+              Cette action effacera les lignes dans{' '}
+              <code className="text-zinc-100">&apos;Séances&apos;!B:I</code>{' '}
+              (colonnes latérales K+ intactes) et décrémentera automatiquement{' '}
+              <code className="text-amber-300">Nb réalisés (-1)</code> ainsi que{' '}
+              <code className="text-amber-300">Participations (-1)</code>.
+            </p>
+
+            <div className="mt-5 flex gap-2.5">
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => setDeletingSession(null)}
+                className="min-h-[46px] flex-1 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-500 disabled:opacity-50"
+              >
+                {deletingBusy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Suppression...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-4 w-4" />
+                    Supprimer
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

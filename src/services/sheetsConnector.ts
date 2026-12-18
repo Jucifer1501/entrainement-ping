@@ -1303,3 +1303,95 @@ export async function updateArchivedSessionInSheet(
 
   return fetchAllSheetData();
 }
+
+/**
+ * Atomically deletes an archived session from 'Séances'!B7:I (NEVER shifting or touching col K+),
+ * decrements 'Banque Exo'!H (-1) and 'Profils joueurs'!H (-1), and removes any linked saved synthesis.
+ */
+export async function deleteArchivedSessionInSheet(
+  sessionKey: string
+): Promise<FullSheetSnapshot> {
+  const snapshot = await fetchAllSheetData();
+  const oldSessionRows = snapshot.sessions.filter(
+    (r) => sessionRowKey(r) === sessionKey
+  );
+
+  if (oldSessionRows.length === 0) {
+    return snapshot;
+  }
+
+  const oldParticipants = Array.from(
+    new Set(oldSessionRows.flatMap((r) => r.participants))
+  );
+
+  const { matrix, endRow1Based } = buildUpdatedSessionsMatrix(
+    snapshot.sessions,
+    sessionKey,
+    []
+  );
+
+  const batchData: Array<{
+    range: string;
+    values: Array<Array<string | number>>;
+  }> = [];
+
+  if (endRow1Based >= 7 && matrix.length > 0) {
+    batchData.push({
+      range: `'${SHEET_NAMES.SESSIONS}'!B7:I${endRow1Based}`,
+      values: matrix,
+    });
+  }
+
+  // Decrement Banque Exo!H (-1) for each distinct exercise in the deleted session
+  const exoDeltas = computeExerciseRowDeltas(
+    oldSessionRows,
+    [],
+    snapshot.exerciseBank.exercises
+  );
+  for (const bankExo of snapshot.exerciseBank.exercises) {
+    const delta = exoDeltas.get(bankExo.rowIndex);
+    if (delta && bankExo.rowIndex >= 6) {
+      batchData.push({
+        range: `'${SHEET_NAMES.EXERCISES}'!H${bankExo.rowIndex}`,
+        values: [[Math.max(0, bankExo.nbRealises + delta)]],
+      });
+    }
+  }
+
+  // Decrement Profils joueurs!H (-1) for each participant in the deleted session
+  const playerDeltas = computeParticipantDeltas(
+    oldParticipants,
+    [],
+    snapshot.players
+  );
+  for (const player of snapshot.players) {
+    const delta = playerDeltas.get(player.rowIndex);
+    if (delta && player.rowIndex >= 4) {
+      batchData.push({
+        range: `'${SHEET_NAMES.PLAYERS}'!H${player.rowIndex}`,
+        values: [[Math.max(0, player.participations + delta)]],
+      });
+    }
+  }
+
+  // Also clear any linked saved synthesis row in 'Synthèses'!A{row}:D{row}
+  const linkedSynthesis = snapshot.syntheses[sessionKey];
+  if (linkedSynthesis?.rowIndex && linkedSynthesis.rowIndex >= 2) {
+    batchData.push({
+      range: `'${SHEET_NAMES.SYNTHESES}'!A${linkedSynthesis.rowIndex}:D${linkedSynthesis.rowIndex}`,
+      values: [['', '', '', '']],
+    });
+  }
+
+  if (batchData.length > 0) {
+    await sheetsFetch('/values:batchUpdate', {
+      method: 'POST',
+      body: JSON.stringify({
+        valueInputOption: 'USER_ENTERED',
+        data: batchData,
+      }),
+    });
+  }
+
+  return fetchAllSheetData();
+}
