@@ -813,9 +813,6 @@ export function ExercicesModule() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[11px] text-zinc-400">
-                      {exo.id}
-                    </span>
                     <span className="truncate text-xs font-semibold text-amber-400">
                       {exo.axis}
                     </span>
@@ -1213,7 +1210,7 @@ export function ExercicesModule() {
                   {deletingExercise.name}
                 </p>
                 <p className="mt-0.5 text-[11px] text-zinc-400">
-                  {deletingExercise.id} • {deletingExercise.axis}
+                  {deletingExercise.axis}
                 </p>
               </div>
             </div>
