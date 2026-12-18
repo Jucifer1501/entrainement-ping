@@ -176,12 +176,12 @@ export function HistoriqueModule() {
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
             <Flame className="h-4 w-4 text-fuchsia-400" />
-            Blocs réalisés
+            Exercices effectués
           </div>
           <p className="mt-2 text-3xl font-black tabular-nums text-white">
             {sessions.length}
           </p>
-          <p className="text-xs text-zinc-500">exercices logués</p>
+          <p className="text-xs text-zinc-500">toutes séances confondues</p>
         </div>
       </div>
 
