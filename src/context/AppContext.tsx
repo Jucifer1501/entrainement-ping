@@ -483,6 +483,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return false;
     };
 
+    // Read and strip any OAuth redirect status query params (?google_auth=ok / ?google_auth_error=...)
+    let oauthCallbackJustCompleted = false;
+    try {
+      const url = new URL(window.location.href);
+      const authStatus = url.searchParams.get('google_auth');
+      const authError = url.searchParams.get('google_auth_error');
+      if (authStatus === 'ok') {
+        oauthCallbackJustCompleted = true;
+      }
+      if (authError) {
+        setSyncError(authError);
+        pushToast('error', authError);
+      }
+      if (authStatus !== null || authError !== null) {
+        url.searchParams.delete('google_auth');
+        url.searchParams.delete('google_auth_error');
+        const cleaned = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState({}, '', cleaned || '/');
+      }
+    } catch {
+      // Ignore URL parsing errors
+    }
+
     const restoredGoogleAuth = googleAuth.restoreSession();
     if (restoredGoogleAuth) {
       setAuthMode('google');
@@ -490,15 +513,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setDataSource('loading');
       }
       setHydrated(true);
-      void flushOutboxAndPull(true);
+      void (async () => {
+        // Also hydrate server refresh_token state in background so renewals stay silent
+        await googleAuth.syncFromServerSession(false);
+        await flushOutboxAndPull(!oauthCallbackJustCompleted);
+      })();
       return;
     }
 
-    // Check if an HttpOnly Email/Password viewer session cookie is active
+    // No non-expired local token: check server-side encrypted Google refresh_token cookie first,
+    // then fall back to checking read-only Email/Password viewer cookie
     const hasCache = restoreCachedData();
     setHydrated(true);
 
     void (async () => {
+      const serverGoogleToken = await googleAuth.syncFromServerSession(false);
+      if (serverGoogleToken) {
+        setViewerUser(null);
+        setAuthMode('google');
+        if (!hasCache) {
+          setDataSource('loading');
+        }
+        await flushOutboxAndPull(!oauthCallbackJustCompleted);
+        return;
+      }
+
       try {
         const res = await fetch('/api/auth/me', {
           method: 'GET',
@@ -522,7 +561,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // Offline or unreachable — keep cached state if available
       }
     })();
-  }, [flushOutboxAndPull, pullReadOnlySnapshot]);
+  }, [flushOutboxAndPull, pullReadOnlySnapshot, pushToast]);
 
   // Persist verified Google Sheets data into offline cache
   useEffect(() => {
@@ -683,8 +722,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const handleOnline = () => {
       setIsOnline(true);
       pushToast('info', 'Connexion rétablie.');
-      if (authModeRef.current === 'google' && googleAuth.isSignedIn()) {
-        void flushOutboxAndPull(true);
+      if (authModeRef.current === 'google') {
+        void (async () => {
+          await googleAuth.refreshSilentlyIfNeeded();
+          if (googleAuth.isSignedIn()) {
+            await flushOutboxAndPull(true);
+          }
+        })();
       } else if (authModeRef.current === 'viewer') {
         void pullReadOnlySnapshot(true);
       }
@@ -702,21 +746,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [flushOutboxAndPull, pullReadOnlySnapshot, pushToast]);
 
-  // Proactive background silent refresh every 10 minutes during long >60min Google OAuth sessions
+  // Proactive Google OAuth keep-alive: every 3 min + on visibilitychange / focus (iPhone wake & app switch)
   useEffect(() => {
     if (authMode !== 'google') return;
-    const interval = window.setInterval(() => {
-      if (navigator.onLine) {
-        void googleAuth.refreshSilentlyIfNeeded();
+
+    let lastCheckMs = 0;
+    const maybeRefresh = () => {
+      if (!navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastCheckMs < 30_000) return;
+      lastCheckMs = now;
+      void googleAuth.refreshSilentlyIfNeeded();
+    };
+
+    const interval = window.setInterval(maybeRefresh, 3 * 60 * 1000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        maybeRefresh();
       }
-    }, 10 * 60 * 1000);
-    return () => window.clearInterval(interval);
+    };
+    const onFocus = () => {
+      maybeRefresh();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [authMode]);
 
   const signInGoogle = useCallback(async () => {
     setSyncError(null);
     try {
-      await googleAuth.signIn('select_account');
+      const outcome = await googleAuth.signInInteractive();
+      if (outcome === 'redirecting') {
+        return;
+      }
       setViewerUser(null);
       setAuthMode('google');
       await flushOutboxAndPull(false);

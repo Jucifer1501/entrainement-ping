@@ -1,10 +1,12 @@
 'use client';
 
 const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
-const TOKEN_REFRESH_BUFFER_MS = 2 * 60 * 1000; // Refresh proactively 2 min before 60-min expiry
+const TOKEN_REFRESH_BUFFER_MS = 15 * 60 * 1000; // Refresh proactively 15 min before 60-min expiry
 const SILENT_REFRESH_TIMEOUT_MS = 8_000;
+const SERVER_TOKEN_TIMEOUT_MS = 10_000;
 const INTERACTIVE_OAUTH_TIMEOUT_MS = 45_000;
-const SESSION_TOKEN_KEY = 'pingcoach_oauth_session_v1';
+const PERSISTED_TOKEN_KEY = 'pingcoach_oauth_token_v2';
+const LEGACY_SESSION_TOKEN_KEY = 'pingcoach_oauth_session_v1';
 
 const PLACEHOLDER_CLIENT_IDS = new Set([
   'COLLE_ICI_TON_CLIENT_ID',
@@ -22,6 +24,16 @@ interface GoogleTokenClient {
   requestAccessToken: (overrideConfig?: {
     prompt?: '' | 'consent' | 'select_account';
   }) => void;
+}
+
+interface ServerGoogleTokenApiResponse {
+  configured?: boolean;
+  authenticated?: boolean;
+  accessToken?: string;
+  expiresAt?: number;
+  hasRefreshToken?: boolean;
+  expired?: boolean;
+  error?: string;
 }
 
 declare global {
@@ -59,6 +71,13 @@ function cleanClientId(raw: string | null | undefined): string {
   const trimmed = (raw ?? '').trim();
   if (!trimmed || PLACEHOLDER_CLIENT_IDS.has(trimmed)) return '';
   return trimmed;
+}
+
+export function hasCustomRuntimeClientId(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    cleanClientId(window.localStorage.getItem(RUNTIME_CLIENT_ID_KEY))
+  );
 }
 
 export function getConfiguredClientId(): string {
@@ -104,7 +123,10 @@ export function setCustomSpreadsheetId(spreadsheetId: string): void {
 class GoogleAuthManager {
   private accessToken: string | null = null;
   private expiresAt: number | null = null;
+  private serverOAuthConfigured: boolean | null = null;
+  private hasServerRefreshToken = false;
   private inFlightPromise: Promise<string> | null = null;
+  private serverSyncPromise: Promise<string | null> | null = null;
   private listeners = new Set<() => void>();
 
   subscribe(listener: () => void): () => void {
@@ -119,34 +141,43 @@ class GoogleAuthManager {
   private persistSession(): void {
     if (typeof window === 'undefined') return;
     try {
+      window.sessionStorage.removeItem(LEGACY_SESSION_TOKEN_KEY);
+    } catch {
+      // Ignore sessionStorage errors
+    }
+    try {
       if (this.accessToken && this.expiresAt) {
-        window.sessionStorage.setItem(
-          SESSION_TOKEN_KEY,
+        window.localStorage.setItem(
+          PERSISTED_TOKEN_KEY,
           JSON.stringify({
             accessToken: this.accessToken,
             expiresAt: this.expiresAt,
+            hasServerRefreshToken: this.hasServerRefreshToken,
           })
         );
       } else {
-        window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+        window.localStorage.removeItem(PERSISTED_TOKEN_KEY);
       }
     } catch {
-      // Ignore sessionStorage errors in restricted contexts
+      // Ignore localStorage errors in restricted contexts
     }
   }
 
   /**
-   * Restores a non-expired OAuth token from sessionStorage on page reload.
+   * Restores a non-expired OAuth token from localStorage (survives PWA reloads & tab switches).
    */
   restoreSession(): boolean {
     if (typeof window === 'undefined') return false;
     if (this.accessToken && !this.isTokenExpired()) return true;
     try {
-      const raw = window.sessionStorage.getItem(SESSION_TOKEN_KEY);
+      const raw =
+        window.localStorage.getItem(PERSISTED_TOKEN_KEY) ??
+        window.sessionStorage.getItem(LEGACY_SESSION_TOKEN_KEY);
       if (!raw) return false;
       const parsed = JSON.parse(raw) as {
         accessToken?: string;
         expiresAt?: number;
+        hasServerRefreshToken?: boolean;
       };
       if (
         parsed.accessToken &&
@@ -155,14 +186,90 @@ class GoogleAuthManager {
       ) {
         this.accessToken = parsed.accessToken;
         this.expiresAt = parsed.expiresAt;
+        this.hasServerRefreshToken = Boolean(parsed.hasServerRefreshToken);
+        this.persistSession();
         this.emit();
         return true;
       }
-      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      window.localStorage.removeItem(PERSISTED_TOKEN_KEY);
+      window.sessionStorage.removeItem(LEGACY_SESSION_TOKEN_KEY);
       return false;
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Fetches or silently refreshes the Google access_token from the server-side
+   * encrypted HttpOnly refresh_token cookie (/api/auth/google/token).
+   * Works transparently across hours/days and on iPhone Chrome without any popup!
+   */
+  async syncFromServerSession(force = false): Promise<string | null> {
+    if (typeof window === 'undefined') return null;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return this.accessToken && !this.isTokenExpired()
+        ? this.accessToken
+        : null;
+    }
+
+    if (this.serverSyncPromise) {
+      return this.serverSyncPromise;
+    }
+
+    this.serverSyncPromise = (async () => {
+      const controller = new AbortController();
+      const timer = window.setTimeout(
+        () => controller.abort(),
+        SERVER_TOKEN_TIMEOUT_MS
+      );
+      try {
+        const res = await fetch(
+          force ? '/api/auth/google/token?force=1' : '/api/auth/google/token',
+          {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            signal: controller.signal,
+          }
+        );
+
+        const data = (await res
+          .json()
+          .catch(() => ({}))) as ServerGoogleTokenApiResponse;
+
+        if (typeof data.configured === 'boolean') {
+          this.serverOAuthConfigured = data.configured;
+        }
+
+        if (res.ok && data.authenticated && data.accessToken && data.expiresAt) {
+          this.accessToken = data.accessToken;
+          this.expiresAt = data.expiresAt;
+          this.hasServerRefreshToken = Boolean(data.hasRefreshToken);
+          this.persistSession();
+          this.emit();
+          return data.accessToken;
+        }
+
+        if (data.expired) {
+          this.hasServerRefreshToken = false;
+          if (!this.accessToken || this.isTokenExpired() || force) {
+            this.accessToken = null;
+            this.expiresAt = null;
+            this.persistSession();
+            this.emit();
+          }
+        }
+
+        return null;
+      } catch {
+        return null;
+      } finally {
+        window.clearTimeout(timer);
+        this.serverSyncPromise = null;
+      }
+    })();
+
+    return this.serverSyncPromise;
   }
 
   getToken(): string | null {
@@ -175,6 +282,10 @@ class GoogleAuthManager {
 
   isSignedIn(): boolean {
     return Boolean(this.accessToken);
+  }
+
+  isPersistentServerSession(): boolean {
+    return this.hasServerRefreshToken;
   }
 
   isTokenExpired(): boolean {
@@ -194,7 +305,31 @@ class GoogleAuthManager {
   }
 
   /**
-   * Interactive Google Sign-In (OAuth 2.0 Token Model).
+   * Starts interactive Google Sign-In:
+   * - Prefers server-side OAuth 2.0 Authorization Code flow (/api/auth/google/start)
+   *   which issues a long-lived refresh_token in an HttpOnly cookie (zero popups, survives days/iPhone lock).
+   * - Falls back cleanly to client-side GIS popup if server OAuth isn't configured.
+   */
+  async signInInteractive(): Promise<'redirecting' | 'gis'> {
+    if (typeof window !== 'undefined' && !hasCustomRuntimeClientId()) {
+      if (this.serverOAuthConfigured === null) {
+        const existing = await this.syncFromServerSession(false);
+        if (existing) {
+          return 'gis';
+        }
+      }
+      if (this.serverOAuthConfigured) {
+        window.location.assign('/api/auth/google/start');
+        return 'redirecting';
+      }
+    }
+
+    await this.signIn('select_account');
+    return 'gis';
+  }
+
+  /**
+   * Interactive Google Sign-In (client-side GIS fallback).
    */
   async signIn(
     prompt: '' | 'consent' | 'select_account' = 'select_account'
@@ -204,9 +339,14 @@ class GoogleAuthManager {
 
   /**
    * Forces a fresh token (used if Sheets API returns 401 Unauthorized).
-   * Never opens an unprompted interactive popup asynchronously (which browsers block and hang).
+   * Tries server-side refresh_token first, then silent GIS, never hangs.
    */
   async forceRefreshToken(): Promise<string> {
+    const serverToken = await this.syncFromServerSession(true);
+    if (serverToken) {
+      return serverToken;
+    }
+
     this.accessToken = null;
     this.expiresAt = null;
     this.persistSession();
@@ -222,21 +362,32 @@ class GoogleAuthManager {
 
   /**
    * Ensures a valid non-expired token before every Sheets read/write.
-   * Silently refreshes if the training session has exceeded ~58 minutes.
+   * Silently refreshes via server refresh_token (or GIS) 15 minutes before expiry.
    */
   async ensureValidToken(): Promise<string> {
     if (this.accessToken && !this.isTokenNearExpiry()) {
       return this.accessToken;
     }
+
+    // 1. Server-side refresh_token renewal (zero popups, works reliably on iPhone Chrome)
+    const serverToken = await this.syncFromServerSession(
+      Boolean(this.accessToken && this.isTokenNearExpiry())
+    );
+    if (serverToken) {
+      return serverToken;
+    }
+
+    // 2. Fallback to silent GIS renewal if server session isn't active
     try {
       return await this.requestToken('');
     } catch {
-      // If current token is not yet hard-expired (only inside the 2-min buffer), still use it!
+      // If current token is not yet hard-expired (only inside the 15-min buffer), still use it!
       if (this.accessToken && !this.isTokenExpired()) {
         return this.accessToken;
       }
       this.accessToken = null;
       this.expiresAt = null;
+      this.hasServerRefreshToken = false;
       this.persistSession();
       this.emit();
       throw new Error(
@@ -246,11 +397,23 @@ class GoogleAuthManager {
   }
 
   /**
-   * Silently refreshes without triggering an interactive popup if possible.
+   * Proactively refreshes in the background without ever interrupting the user.
    */
   async refreshSilentlyIfNeeded(): Promise<string | null> {
+    if (this.accessToken && !this.isTokenNearExpiry()) {
+      return this.accessToken;
+    }
+
+    if (this.hasServerRefreshToken || this.serverOAuthConfigured) {
+      const serverToken = await this.syncFromServerSession(
+        Boolean(this.accessToken && this.isTokenNearExpiry())
+      );
+      if (serverToken) {
+        return serverToken;
+      }
+    }
+
     if (!this.accessToken) return null;
-    if (!this.isTokenNearExpiry()) return this.accessToken;
     try {
       return await this.requestToken('');
     } catch {
@@ -262,16 +425,21 @@ class GoogleAuthManager {
     const current = this.accessToken;
     this.accessToken = null;
     this.expiresAt = null;
+    this.hasServerRefreshToken = false;
     this.persistSession();
-    if (
-      current &&
-      typeof window !== 'undefined' &&
-      window.google?.accounts?.oauth2
-    ) {
-      try {
-        window.google.accounts.oauth2.revoke(current);
-      } catch {
-        // Ignore revoke errors offline
+
+    if (typeof window !== 'undefined') {
+      void fetch('/api/auth/google/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+      }).catch(() => {});
+
+      if (current && window.google?.accounts?.oauth2) {
+        try {
+          window.google.accounts.oauth2.revoke(current);
+        } catch {
+          // Ignore revoke errors offline
+        }
       }
     }
     this.emit();
