@@ -8,7 +8,7 @@ import {
 } from './sessionSynthesis';
 import { SEED_EXERCISE_BANK } from './seedData';
 
-describe('sessionSynthesis service (concise WhatsApp synthesis <= 5 sentences)', () => {
+describe('sessionSynthesis offline service (coach tone <= 5 sentences)', () => {
   const sampleSession: ArchivedSessionGroup = {
     key: 'SESS-20261211-TEST01',
     sessionId: 'SESS-20261211-TEST01',
@@ -82,7 +82,7 @@ describe('sessionSynthesis service (concise WhatsApp synthesis <= 5 sentences)',
     expect(computeWallClockMinutes(sampleSession.rows)).toBe(75);
   });
 
-  it('produces a concise synthesis of strictly <= 5 sentences covering technical, physical, tactical aspects and match benefits without listing individual exercises', () => {
+  it('produces a concise synthesis of strictly <= 5 sentences in the coach spoken tone without listing exercises', () => {
     const withoutNote = generateSessionSynthesis({
       session: sampleSession,
       exercisesBank: SEED_EXERCISE_BANK.exercises,
@@ -95,10 +95,11 @@ describe('sessionSynthesis service (concise WhatsApp synthesis <= 5 sentences)',
     expect(withoutNote.sentenceCount).toBe(4);
     expect(countSentences(withoutNote.text)).toBeLessThanOrEqual(5);
 
-    // Covers technical, physical, tactical, coherence & match benefits
-    expect(withoutNote.text).toContain('technique et physique');
-    expect(withoutNote.text).toContain('tactique');
-    expect(withoutNote.text).toContain('améliore en match');
+    // Speaks directly to the players in coach voice
+    expect(withoutNote.text).toContain('Petit debrief');
+    expect(withoutNote.text).toContain('nous avons');
+    expect(withoutNote.text).toContain('vous');
+    expect(withoutNote.text).toContain('à bientôt !');
     expect(withoutNote.text).toContain('Groupes A/B');
 
     // Does NOT dump individual exercise titles or descriptions
@@ -116,15 +117,73 @@ describe('sessionSynthesis service (concise WhatsApp synthesis <= 5 sentences)',
     expect(countSentences(withNote.text)).toBeLessThanOrEqual(5);
   });
 
-  it('generates plain text format without markdown asterisks and <= 5 sentences', () => {
-    const result = generateSessionSynthesis({
-      session: sampleSession,
-      exercisesBank: SEED_EXERCISE_BANK.exercises,
+  it('adapts content noticeably between two different sessions', () => {
+    const serveAndTopspinSession: ArchivedSessionGroup = {
+      key: 'SESS-A',
+      sessionId: 'SESS-A',
+      date: '2026-12-12',
+      totalMinutes: 60,
+      participants: ['Julien M.', 'Thomas R.'],
+      rows: [
+        {
+          rowIndex: 7,
+          date: '2026-12-12',
+          order: 1,
+          axis: 'AXE 5 : Services',
+          exerciseName: 'Service marteau et latéral sortant',
+          durationMin: 30,
+          details: 'Trajectoire fuyante pour ouvrir en CD',
+          participants: ['Julien M.', 'Thomas R.'],
+          sessionId: 'SESS-A',
+        },
+        {
+          rowIndex: 8,
+          date: '2026-12-12',
+          order: 2,
+          axis: 'AXE 3 : Démarrage',
+          exerciseName: 'Topspin sur balle coupée longue',
+          durationMin: 30,
+          details: 'Forte rotation après poussette',
+          participants: ['Julien M.', 'Thomas R.'],
+          sessionId: 'SESS-A',
+        },
+      ],
+    };
+
+    const uncertaintySession: ArchivedSessionGroup = {
+      key: 'SESS-B',
+      sessionId: 'SESS-B',
+      date: '2026-12-14',
+      totalMinutes: 60,
+      participants: ['Julien M.', 'Thomas R.'],
+      rows: [
+        {
+          rowIndex: 9,
+          date: '2026-12-14',
+          order: 1,
+          axis: 'AXE 4 : Incertitude & Prise d’information',
+          exerciseName: 'Suédois-japonais aléatoire',
+          durationMin: 40,
+          details: 'Lecture de balle et réactivité',
+          participants: ['Julien M.', 'Thomas R.'],
+          sessionId: 'SESS-B',
+        },
+      ],
+    };
+
+    const resA = generateSessionSynthesis({
+      session: serveAndTopspinSession,
+      format: 'plain',
+    });
+    const resB = generateSessionSynthesis({
+      session: uncertaintySession,
       format: 'plain',
     });
 
-    expect(result.text).not.toContain('*');
-    expect(result.sentenceCount).toBe(4);
-    expect(result.text).toContain('Ce que cela améliore en match');
+    expect(resA.text).not.toBe(resB.text);
+    expect(resA.text).toContain('balle coupée');
+    expect(resB.text).toContain('incertitude');
+    expect(resA.text).not.toContain('*');
+    expect(resB.text).not.toContain('*');
   });
 });

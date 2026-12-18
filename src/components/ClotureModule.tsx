@@ -486,6 +486,17 @@ export function ClotureModule() {
           session={archivedResult.sessionGroup}
           exercisesBank={exerciseBank.exercises}
           savedSynthesis={savedSyntheses[archivedResult.sessionGroup.key]}
+          recentSavedSyntheses={Object.entries(savedSyntheses)
+            .filter(
+              ([key, item]) =>
+                key !== archivedResult.sessionGroup.key &&
+                item.text.trim().length > 0
+            )
+            .sort(([, a], [, b]) =>
+              (b.updatedAt || b.date).localeCompare(a.updatedAt || a.date)
+            )
+            .slice(0, 3)
+            .map(([, item]) => item.text)}
           isReadOnly={isReadOnly}
           onSave={(text) =>
             saveSessionSynthesis(

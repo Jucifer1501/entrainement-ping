@@ -20,6 +20,8 @@ export interface SessionSynthesisInput {
 
 type AxisCategory =
   | 'regularite'
+  | 'deplacement'
+  | 'incertitude'
   | 'service_remise'
   | 'demarrage'
   | 'picot'
@@ -54,6 +56,15 @@ function classifyAxis(axis: string): AxisCategory {
   ) {
     return 'picot';
   }
+  if (
+    lower.includes('incertitude') ||
+    lower.includes('aléatoire') ||
+    lower.includes('aleatoire') ||
+    lower.includes('lecture') ||
+    lower.includes('information')
+  ) {
+    return 'incertitude';
+  }
   if (lower.includes('service') || lower.includes('remise')) {
     return 'service_remise';
   }
@@ -69,11 +80,17 @@ function classifyAxis(axis: string): AxisCategory {
     return 'demarrage';
   }
   if (
+    lower.includes('déplacement') ||
+    lower.includes('deplacement') ||
+    lower.includes('mobilité') ||
+    lower.includes('mobilite')
+  ) {
+    return 'deplacement';
+  }
+  if (
     lower.includes('axe 1') ||
     lower.includes('régularité') ||
     lower.includes('regularite') ||
-    lower.includes('déplacement') ||
-    lower.includes('deplacement') ||
     lower.includes('échauffement') ||
     lower.includes('echauffement') ||
     lower.includes('placement') ||
@@ -159,9 +176,9 @@ export function countSentences(text: string): number {
 }
 
 /**
- * Generates an ultra-concise (strictly <= 5 sentences), WhatsApp-ready French coaching synthesis
- * covering the technical, physical, and tactical aspects worked across all exercises,
- * their pedagogical coherence, why they were worked, and what they improve in match play.
+ * Generates an offline, concise (strictly <= 5 sentences), WhatsApp-ready French coaching debrief
+ * written in the coach's direct spoken tone ("vous / nous / on") and grounded in the specific
+ * technical, physical, and tactical signals of the exercises practiced in the session.
  */
 export function generateSessionSynthesis(
   input: SessionSynthesisInput
@@ -183,7 +200,6 @@ export function generateSessionSynthesis(
   const distinctAxes = new Set<string>();
   let hasMultiLevel = false;
 
-  // Aggregate corpus across all exercises (name, axis, technicalFocus, details) for accurate domain signals
   const corpusParts: string[] = [];
 
   for (const row of session.rows) {
@@ -206,143 +222,209 @@ export function generateSessionSynthesis(
 
   const corpus = corpusParts.join(' ').toLowerCase();
 
-  // 1. Coherence & Progression sentence (Sentence 1)
+  // Detect specific session signals from the actual exercises practiced
+  const hasWarmupRegul =
+    categoriesSet.has('regularite') ||
+    /régul|regul|échauff|echauff|mise en route|cd\/cd|rv\/rv|diagonale/.test(
+      corpus
+    );
+  const hasFootwork =
+    categoriesSet.has('deplacement') ||
+    /falkenberg|déplacement|deplacement|pivot|en 8|jambe|appui/.test(corpus);
+  const hasUncertainty =
+    categoriesSet.has('incertitude') ||
+    /suédois|suedois|japonais|incertitude|aléatoire|aleatoire|lecture/.test(
+      corpus
+    );
+  const hasShortCutServe =
+    /coupé court|coupe court|double rebond|service court/.test(corpus);
+  const hasSideOutServe = /latéral|lateral|sortant|marteau/.test(corpus);
+  const hasAnyServe =
+    categoriesSet.has('service_remise') ||
+    hasShortCutServe ||
+    hasSideOutServe ||
+    /service|remise/.test(corpus);
+  const hasTopspinCut =
+    /balle coupée|balle coupee|poussette/.test(corpus) &&
+    /topspin|top spin|démarrage|demarrage|attaque|rotation/.test(corpus);
+  const hasAttack =
+    categoriesSet.has('demarrage') ||
+    hasTopspinCut ||
+    /topspin|top spin|démarrage|demarrage|3e balle|3ème balle|flip|initiative/.test(
+      corpus
+    );
+  const hasBlock = /bloc|contre/.test(corpus);
+  const hasPicot =
+    categoriesSet.has('picot') ||
+    /picot|anti-top|anti top|inversion|flottant/.test(corpus);
+  const hasThemeMatch =
+    categoriesSet.has('matchs') ||
+    /match|set|6-6|poussettes obligatoires|fin de set/.test(corpus);
+
+  // Build coherence summary for header pill & opening
   let coherenceSummary: string;
-  if (
-    categoriesSet.has('regularite') &&
-    categoriesSet.has('matchs') &&
-    categoriesSet.size >= 3
-  ) {
+  if (hasAnyServe && hasAttack && hasThemeMatch) {
     coherenceSummary =
-      'une progression complète allant de la mise en route technique jusqu’à la mise en application en situation de match';
-  } else if (
-    categoriesSet.has('service_remise') &&
-    categoriesSet.has('demarrage')
-  ) {
+      'une progression logique des appuis jusqu’au service, à l’ouverture et à la mise en situation de match';
+  } else if (hasPicot && (hasUncertainty || hasAttack)) {
     coherenceSummary =
-      'un enchaînement cohérent autour des premières balles, du service/remise jusqu’au premier démarrage';
-  } else if (
-    categoriesSet.has('regularite') &&
-    categoriesSet.has('demarrage')
-  ) {
+      'un travail complet mêlant lecture de balle, gestion des effets atypiques et adaptation en jeu';
+  } else if (hasWarmupRegul && hasFootwork && hasUncertainty) {
     coherenceSummary =
-      'un fil conducteur associant stabilité des appuis et qualité de prise d’initiative offensive';
-  } else if (categoriesSet.has('matchs') && categoriesSet.size >= 2) {
+      'un enchaînement progressif allant du calage technique jusqu’à la mobilité sous incertitude';
+  } else if (hasAnyServe && hasAttack) {
     coherenceSummary =
-      'un travail technique ciblé immédiatement réinvesti en situation de match';
-  } else if (categoriesSet.size === 1) {
+      'un fil conducteur centré sur les premières balles pour prendre l’initiative dès l’ouverture';
+  } else if (hasThemeMatch && distinctAxes.size >= 2) {
     coherenceSummary =
-      'une séance thématique ciblée pour ancrer des repères solides par la répétition';
+      'un travail technique ciblé immédiatement réinvesti dans les matchs à thème';
   } else {
     coherenceSummary =
-      'des axes complémentaires équilibrant maîtrise technique, rythme et adaptation tactique';
+      'des exercices complémentaires pour relier qualité de geste, déplacements et intentions de jeu';
   }
 
   const dateLabel = formatShortFrenchDate(session.date);
   const isWa = format === 'whatsapp';
-  const multiLevelSuffix = hasMultiLevel
-    ? ' avec un travail différencié Groupes A/B'
+  const multiLevelBit = hasMultiLevel
+    ? ' (avec des exercices adaptés Groupes A/B)'
     : '';
-  const presentMeta =
-    session.participants.length > 0
-      ? `${wallClockMinutes} min, ${session.participants.length} présents`
-      : `${wallClockMinutes} min`;
 
-  const sentence1 = isWa
-    ? `🏓 *Séance du ${dateLabel}* (${presentMeta}) : ${coherenceSummary}${multiLevelSuffix}.`
-    : `Séance du ${dateLabel} (${presentMeta}) : ${coherenceSummary}${multiLevelSuffix}.`;
-
-  // 2. Technical & Physical synthesis (Sentence 2)
-  const physicalThemes: string[] = [];
-  if (
-    categoriesSet.has('regularite') ||
-    /déplacement|deplacement|appui|pivot|falkenberg|jambe/.test(corpus)
-  ) {
-    physicalThemes.push('les appuis dynamiques et les déplacements');
+  // Sentence 1: Coach opening anchored to the actual focus of THIS session
+  const openerThemes: string[] = [];
+  if (hasWarmupRegul && hasFootwork) {
+    openerThemes.push('le calage du contact de balle et les déplacements');
+  } else if (hasWarmupRegul) {
+    openerThemes.push('le calage du contact de balle et la régularité');
+  } else if (hasFootwork) {
+    openerThemes.push('les déplacements et l’équilibre sur les appuis');
   }
-  if (/replacement|transfert|rythme|soutenu|rapide|rotation/.test(corpus)) {
-    physicalThemes.push('la vitesse de replacement');
+  if (hasAnyServe) openerThemes.push('la qualité de service et de remise');
+  if (hasTopspinCut) {
+    openerThemes.push('le démarrage en topspin sur balle coupée');
+  } else if (hasAttack) {
+    openerThemes.push('la prise d’initiative et les enchaînements');
   }
-  if (physicalThemes.length === 0) {
-    physicalThemes.push('le rythme et la qualité d’appuis');
+  if (hasUncertainty) openerThemes.push('la lecture de balle sous incertitude');
+  if (hasPicot) openerThemes.push('l’adaptation face aux picots et anti-top');
+  if (openerThemes.length === 0) {
+    openerThemes.push('la maîtrise technique et le rythme à la table');
   }
 
-  const technicalThemes: string[] = [];
-  if (categoriesSet.has('regularite') || /diagonale|contrôle|controle|gamme/.test(corpus)) {
-    technicalThemes.push('la régularité de frappe');
+  const sentence1 = `${isWa ? '🏓 ' : ''}Petit debrief de la séance du ${dateLabel}${multiLevelBit}, où nous avons mis l’accent sur ${joinFrenchList(openerThemes.slice(0, 3))}.`;
+
+  // Sentence 2: Technical & physical mechanics grounded in the practiced exercises
+  const techPhysBits: string[] = [];
+  if (hasFootwork) {
+    techPhysBits.push(
+      'bien ancrer vos appuis avec de petits pas d’ajustement pour ne pas taper en déplacement'
+    );
+  } else if (hasWarmupRegul) {
+    techPhysBits.push(
+      'stabiliser le contact de balle et le replacement en posture équilibrée'
+    );
   }
-  if (categoriesSet.has('service_remise') || /service|remise|poussette/.test(corpus)) {
-    technicalThemes.push('la précision du service et de la remise');
+  if (hasUncertainty) {
+    techPhysBits.push(
+      'casser les automatismes en prenant l’information tôt sur la raquette adverse'
+    );
   }
-  if (categoriesSet.has('demarrage') || /topspin|démarrage|demarrage|flip|frapp/.test(corpus)) {
-    technicalThemes.push('la sécurité du démarrage et des enchaînements');
+  if (hasTopspinCut) {
+    techPhysBits.push(
+      'ajuster votre placement en profondeur pour démarrer avec sécurité et rotation sur balle coupée'
+    );
+  } else if (hasAttack) {
+    techPhysBits.push(
+      'enchaîner plus proprement vos attaques sans subir la balle'
+    );
   }
-  if (/bloc|contre/.test(corpus)) {
-    technicalThemes.push('la solidité du bloc');
+  if (hasBlock) {
+    techPhysBits.push('garder un bloc compact et régulier près de la table');
   }
-  if (technicalThemes.length === 0) {
-    technicalThemes.push('la maîtrise technique et le contrôle de balle');
+  if (techPhysBits.length === 0) {
+    techPhysBits.push(
+      'garder du relâchement, des appuis actifs et un geste maîtrisé sur la durée'
+    );
   }
 
-  const sentence2 = isWa
-    ? `Sur le plan *technique et physique*, le groupe a travaillé ${joinFrenchList(technicalThemes.slice(0, 3))}, soutenus par ${joinFrenchList(physicalThemes.slice(0, 2))}.`
-    : `Sur le plan technique et physique, le groupe a travaillé ${joinFrenchList(technicalThemes.slice(0, 3))}, soutenus par ${joinFrenchList(physicalThemes.slice(0, 2))}.`;
+  const sentence2 = `Sur le plan technique et physique, l’idée était de ${joinFrenchList(techPhysBits.slice(0, 2))}.`;
 
-  // 3. Tactical synthesis & WHY these axes were worked (Sentence 3)
-  const tacticalThemes: string[] = [];
-  if (categoriesSet.has('service_remise') || categoriesSet.has('demarrage')) {
-    tacticalThemes.push('prendre l’initiative dès les premières balles');
+  // Sentence 3: Tactical WHY & connection between exercises
+  const tacticalBits: string[] = [];
+  if (hasShortCutServe && hasSideOutServe) {
+    tacticalBits.push(
+      'fermer le jeu avec les services coupés courts pour éviter de vous faire agresser et utiliser les services sortants pour obtenir un retour facile à attaquer'
+    );
+  } else if (hasShortCutServe) {
+    tacticalBits.push(
+      'fermer le jeu au service court afin d’empêcher l’adversaire de démarrer fort d’entrée'
+    );
+  } else if (hasSideOutServe) {
+    tacticalBits.push(
+      'sortir le receveur de la table au service pour l’orienter vers une zone facile à attaquer'
+    );
+  } else if (hasAnyServe) {
+    tacticalBits.push(
+      'mieux maîtriser les premières balles où se joue une grande partie des points'
+    );
   }
-  if (categoriesSet.has('picot') || /picot|anti-top|inversion|flottant/.test(corpus)) {
-    tacticalThemes.push('lire l’inversion d’effet et varier face aux picots/anti-top');
+  if (hasPicot) {
+    tacticalBits.push(
+      'mieux lire les inversions d’effet et varier vos trajectoires face aux revêtements spéciaux'
+    );
   }
-  if (/coude|ligne|zone|placement|court|long/.test(corpus)) {
-    tacticalThemes.push('mieux exploiter les zones de gêne adverses');
+  if (hasThemeMatch) {
+    tacticalBits.push(
+      'appliquer ces intentions directement en match à thème sans attendre la faute adverse'
+    );
+  } else if (hasAttack && !hasShortCutServe && !hasSideOutServe) {
+    tacticalBits.push(
+      'prendre l’initiative dès l’ouverture plutôt que de subir l’échange'
+    );
   }
-  if (categoriesSet.has('matchs') || /6-6|pression|fin de set|tactique/.test(corpus)) {
-    tacticalThemes.push('construire des schémas clairs sous pression');
-  }
-  if (tacticalThemes.length === 0) {
-    tacticalThemes.push('structurer ses intentions de jeu à la table');
-  }
-
-  const sentence3 = isWa
-    ? `Côté *tactique*, l’objectif était de ${joinFrenchList(tacticalThemes.slice(0, 2))} pour rendre le jeu plus lisible et plus actif.`
-    : `Côté tactique, l’objectif était de ${joinFrenchList(tacticalThemes.slice(0, 2))} pour rendre le jeu plus lisible et plus actif.`;
-
-  // 4. Concrete match improvements (Sentence 4)
-  const benefits: string[] = [];
-  if (categoriesSet.has('regularite')) {
-    benefits.push('moins de fautes directes');
-  }
-  if (categoriesSet.has('service_remise')) {
-    benefits.push('une meilleure lecture des effets adverses');
-  }
-  if (categoriesSet.has('demarrage')) {
-    benefits.push('des attaques plus sûres et mieux enchaînées');
-  }
-  if (categoriesSet.has('picot')) {
-    benefits.push('plus de sérénité face aux jeux atypiques');
-  }
-  if (categoriesSet.has('matchs')) {
-    benefits.push('davantage de lucidité dans les fins de sets');
-  }
-  if (benefits.length < 2) {
-    benefits.push('plus de constance et de confiance en match');
+  if (tacticalBits.length === 0) {
+    tacticalBits.push(
+      'donner du sens à chaque coup et construire vos échanges avec des intentions plus claires'
+    );
   }
 
-  const sentence4 = isWa
-    ? `🎯 *Ce que ça améliore en match* : ${joinFrenchList(benefits.slice(0, 3))} !`
-    : `Ce que cela améliore en match : ${joinFrenchList(benefits.slice(0, 3))}.`;
+  const sentence3 = `Côté tactique, tout l’enjeu était de ${joinFrenchList(tacticalBits.slice(0, 2))}.`;
 
-  const sentences = [sentence1, sentence2, sentence3, sentence4];
+  // Sentence 4: Concrete match gains + coach closing (keeps total <= 4-5 sentences!)
+  const matchGains: string[] = [];
+  if (hasWarmupRegul || hasFootwork) {
+    matchGains.push('éliminer des fautes directes');
+  }
+  if (hasAnyServe) {
+    matchGains.push('gagner des points gratuits ou des ouvertures faciles dès le service');
+  }
+  if (hasAttack) {
+    matchGains.push('être plus percutants dès les premières balles');
+  }
+  if (hasPicot || hasUncertainty) {
+    matchGains.push('rester lucides face aux trajectoires imprévues');
+  }
+  if (hasThemeMatch) {
+    matchGains.push('mieux gérer la pression en fin de set');
+  }
+  if (matchGains.length === 0) {
+    matchGains.push('gagner en régularité et en confiance en match');
+  }
 
   const trimmedNote = coachNote.trim();
+  const sentences: string[] = [sentence1, sentence2, sentence3];
+
   if (trimmedNote) {
     const cleanNote = /[.!?]$/.test(trimmedNote)
       ? trimmedNote
       : `${trimmedNote}.`;
-    sentences.push(isWa ? `💬 ${cleanNote}` : cleanNote);
+    sentences.push(
+      `En match, ce travail vous aidera concrètement à ${joinFrenchList(matchGains.slice(0, 2))}.`
+    );
+    sentences.push(cleanNote);
+  } else {
+    sentences.push(
+      `En match, ce travail vous aidera concrètement à ${joinFrenchList(matchGains.slice(0, 2))} — bravo à tous et à bientôt !`
+    );
   }
 
   const text = sentences.join('\n\n');

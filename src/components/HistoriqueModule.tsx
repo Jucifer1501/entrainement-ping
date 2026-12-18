@@ -491,6 +491,16 @@ export function HistoriqueModule() {
           session={synthesisSession}
           exercisesBank={exerciseBank.exercises}
           savedSynthesis={savedSyntheses[synthesisSession.key]}
+          recentSavedSyntheses={Object.entries(savedSyntheses)
+            .filter(
+              ([key, item]) =>
+                key !== synthesisSession.key && item.text.trim().length > 0
+            )
+            .sort(([, a], [, b]) =>
+              (b.updatedAt || b.date).localeCompare(a.updatedAt || a.date)
+            )
+            .slice(0, 3)
+            .map(([, item]) => item.text)}
           isReadOnly={isReadOnly}
           onSave={(text) =>
             saveSessionSynthesis(
