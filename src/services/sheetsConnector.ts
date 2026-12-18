@@ -935,6 +935,97 @@ export async function updateExerciseInSheet(
 }
 
 /**
+ * Pure helper locating the exact live 1-based row index of an exercise in 'Banque Exo'
+ * while enforcing strict safety bounds (rowIndex >= 6 and strictly above memoStartRow).
+ */
+export function findExerciseRowForDelete(
+  bank: ExerciseBankData,
+  target: { id: string; name: string; rowIndex?: number }
+): number | null {
+  const normName = target.name.trim().toLowerCase();
+  const isSafeRow = (rowIndex: number): boolean =>
+    rowIndex >= 6 &&
+    (bank.memoStartRow === null || rowIndex < bank.memoStartRow);
+
+  // 1. Exact match on id + name + rowIndex
+  if (target.rowIndex !== undefined) {
+    const exact = bank.exercises.find(
+      (e) =>
+        e.id === target.id &&
+        e.rowIndex === target.rowIndex &&
+        e.name.trim().toLowerCase() === normName
+    );
+    if (exact && isSafeRow(exact.rowIndex)) return exact.rowIndex;
+  }
+
+  // 2. Match on id + name (handles shifted rows)
+  const byIdAndName = bank.exercises.find(
+    (e) => e.id === target.id && e.name.trim().toLowerCase() === normName
+  );
+  if (byIdAndName && isSafeRow(byIdAndName.rowIndex)) {
+    return byIdAndName.rowIndex;
+  }
+
+  // 3. Unique match on id
+  const byId = bank.exercises.filter((e) => e.id === target.id);
+  if (byId.length === 1 && isSafeRow(byId[0]!.rowIndex)) {
+    return byId[0]!.rowIndex;
+  }
+
+  // 4. Unique match on name
+  const byName = bank.exercises.filter(
+    (e) => e.name.trim().toLowerCase() === normName
+  );
+  if (byName.length === 1 && isSafeRow(byName[0]!.rowIndex)) {
+    return byName[0]!.rowIndex;
+  }
+
+  return null;
+}
+
+/**
+ * Deletes a single exercise row from 'Banque Exo' via batchUpdate deleteDimension
+ * (symmetric inverse of addExerciseToSheet's insertDimension), strictly verifying the
+ * live row is a real exercise (>= row 6 and strictly above the Picot Memo block).
+ */
+export async function deleteExerciseFromSheet(target: {
+  id: string;
+  name: string;
+  rowIndex?: number;
+}): Promise<ExerciseBankData> {
+  const existingRows = await getRawRange(SHEET_RANGES.EXERCISES);
+  const bank = parseExerciseBankRows(existingRows);
+  const liveRow = findExerciseRowForDelete(bank, target);
+
+  if (liveRow === null) {
+    return bank;
+  }
+
+  const sheetId = await getSheetNumericId(SHEET_NAMES.EXERCISES);
+
+  await sheetsFetch(':batchUpdate', {
+    method: 'POST',
+    body: JSON.stringify({
+      requests: [
+        {
+          deleteDimension: {
+            range: {
+              sheetId,
+              dimension: 'ROWS',
+              startIndex: liveRow - 1,
+              endIndex: liveRow,
+            },
+          },
+        },
+      ],
+    }),
+  });
+
+  const refreshedRows = await getRawRange(SHEET_RANGES.EXERCISES);
+  return parseExerciseBankRows(refreshedRows);
+}
+
+/**
  * Saves preparation plan strictly inside 'Préparation'!B7:I35.
  * NEVER writes above row 7 (rows 2–4 hold formula KPIs).
  */

@@ -256,6 +256,18 @@ export type OutboxAction =
     }
   | {
       id: string;
+      type: 'DELETE_EXERCISE';
+      createdAt: string;
+      retryCount: number;
+      lastError?: string;
+      payload: {
+        exerciseId: string;
+        name: string;
+        rowIndex: number;
+      };
+    }
+  | {
+      id: string;
       type: 'SAVE_PREPARATION';
       createdAt: string;
       retryCount: number;

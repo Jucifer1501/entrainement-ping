@@ -5,6 +5,7 @@ import {
   computeExerciseRowDeltas,
   computeNextCode,
   computeParticipantDeltas,
+  findExerciseRowForDelete,
   findFirstFreeRow,
   isGenericAxisLabel,
   normalizeGroupeCible,
@@ -318,5 +319,41 @@ describe('sheetsConnector parsers & range helpers', () => {
       'Falkenberg',
       'Service coupé court',
     ]);
+  });
+
+  it('safely locates the live exercise row for deletion and refuses rows inside headers or the Picot memo block', () => {
+    const parsed = parseExerciseBankRows([
+      ['AXE 1 : Régularité'], // row 6
+      ['EXO-001', 'AXE 1 : Régularité', 'Falkenberg', 'Appuis', 'Consigne', 'Oui', 'Adapté', '3'], // row 7
+      ['EXO-002', 'AXE 1 : Régularité', 'Diagonale', 'Contrôle', 'Consigne', 'Possible', 'Adapté', '1'], // row 8
+      ['💡 MÉMO TECHNIQUE & CONSEILS PICOT'], // row 9
+      ['Inversion', 'Effet inversé'], // row 10
+    ]);
+
+    expect(
+      findExerciseRowForDelete(parsed, {
+        id: 'EXO-002',
+        name: 'Diagonale',
+        rowIndex: 8,
+      })
+    ).toBe(8);
+
+    // Works even if rowIndex shifted locally
+    expect(
+      findExerciseRowForDelete(parsed, {
+        id: 'EXO-002',
+        name: 'Diagonale',
+        rowIndex: 12,
+      })
+    ).toBe(8);
+
+    // Refuses non-existent or memo rows
+    expect(
+      findExerciseRowForDelete(parsed, {
+        id: 'EXO-999',
+        name: 'Inversion',
+        rowIndex: 10,
+      })
+    ).toBeNull();
   });
 });

@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -10,6 +11,7 @@ import {
   Edit3,
   GitBranch,
   Lightbulb,
+  Loader2,
   Merge,
   Play,
   Plus,
@@ -304,6 +306,7 @@ export function ExercicesModule() {
     setPreparation,
     addExercise,
     updateExercise,
+    deleteExercise,
     savePreparation,
     launchLiveSession,
     pushToast,
@@ -320,6 +323,10 @@ export function ExercicesModule() {
   const [showMemo, setShowMemo] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
+  const [deletingExercise, setDeletingExercise] = useState<Exercise | null>(
+    null
+  );
+  const [deletingBusy, setDeletingBusy] = useState(false);
   const [savingPlan, setSavingPlan] = useState(false);
   const [differentiateByLevel, setDifferentiateByLevel] = useState(true);
   const [sessionDate, setSessionDate] = useState(
@@ -403,6 +410,17 @@ export function ExercicesModule() {
       await updateExercise({ ...existing, ...input });
     } else {
       await addExercise(input);
+    }
+  };
+
+  const handleConfirmDeleteExercise = async () => {
+    if (!deletingExercise || deletingBusy) return;
+    setDeletingBusy(true);
+    try {
+      await deleteExercise(deletingExercise);
+      setDeletingExercise(null);
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
@@ -815,17 +833,29 @@ export function ExercicesModule() {
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   {!isReadOnly && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingExercise(exo);
-                        setModalOpen(true);
-                      }}
-                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-600 hover:text-white"
-                      aria-label={`Modifier ${exo.name}`}
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingExercise(exo);
+                          setModalOpen(true);
+                        }}
+                        className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-600 hover:text-white"
+                        aria-label={`Modifier ${exo.name}`}
+                        title={`Modifier ${exo.name}`}
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingExercise(exo)}
+                        className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-400 transition hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300"
+                        aria-label={`Supprimer ${exo.name}`}
+                        title={`Supprimer ${exo.name}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -1166,6 +1196,65 @@ export function ExercicesModule() {
           onClose={() => setModalOpen(false)}
           onSubmit={handleExerciseSubmit}
         />
+      )}
+
+      {deletingExercise && !isReadOnly && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="w-full max-w-md rounded-t-3xl border border-red-500/35 bg-zinc-950 p-5 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-500/15 text-red-400">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-white">
+                  Supprimer cet exercice ?
+                </h3>
+                <p className="mt-1 text-xs font-semibold text-zinc-200">
+                  {deletingExercise.name}
+                </p>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  {deletingExercise.id} • {deletingExercise.axis}
+                </p>
+              </div>
+            </div>
+
+            <p className="mt-3.5 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3 text-xs leading-relaxed text-zinc-300">
+              Cette action supprimera définitivement cette ligne dans{' '}
+              <code className="text-zinc-100">&apos;Banque Exo&apos;</code>{' '}
+              (en préservant les en-têtes d’axes et le mémo Picot). Les séances
+              déjà archivées dans l’historique resteront intactes.
+            </p>
+
+            <div className="mt-5 flex gap-2.5">
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => setDeletingExercise(null)}
+                className="min-h-[46px] flex-1 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => void handleConfirmDeleteExercise()}
+                className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-500 disabled:opacity-50"
+              >
+                {deletingBusy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Suppression...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-4 w-4" />
+                    Supprimer
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

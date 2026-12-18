@@ -39,6 +39,7 @@ import {
   computeNextCode,
   computeParticipantDeltas,
   deleteArchivedSessionInSheet,
+  deleteExerciseFromSheet,
   deletePlayerFromSheet,
   fetchAllSheetData,
   formatArchivedExerciseDetails,
@@ -133,6 +134,7 @@ interface AppContextValue {
   deletePlayer: (player: Player) => Promise<void>;
   addExercise: (input: ExerciseInput) => Promise<void>;
   updateExercise: (exercise: Exercise) => Promise<void>;
+  deleteExercise: (exercise: Exercise) => Promise<void>;
   savePreparation: (items: PreparationItem[]) => Promise<void>;
   saveSessionSynthesis: (
     sessionKey: string,
@@ -407,6 +409,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 break;
               case 'UPDATE_EXERCISE':
                 await updateExerciseInSheet(action.payload);
+                break;
+              case 'DELETE_EXERCISE':
+                await deleteExerciseFromSheet({
+                  id: action.payload.exerciseId,
+                  name: action.payload.name,
+                  rowIndex: action.payload.rowIndex,
+                });
                 break;
               case 'SAVE_PREPARATION':
                 await savePreparationToSheet(action.payload);
@@ -1216,6 +1225,87 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [blockIfReadOnly, pushToast]
   );
 
+  const deleteExercise = useCallback(
+    async (exercise: Exercise) => {
+      if (blockIfReadOnly()) return;
+
+      // Optimistically remove from local bank (shifting subsequent rowIndex values cleanly)
+      setExerciseBank((prev) => ({
+        ...prev,
+        exercises: prev.exercises
+          .filter(
+            (e) =>
+              !(e.id === exercise.id && e.rowIndex === exercise.rowIndex)
+          )
+          .map((e) =>
+            e.rowIndex > exercise.rowIndex
+              ? { ...e, rowIndex: e.rowIndex - 1 }
+              : e
+          ),
+        memoStartRow:
+          prev.memoStartRow !== null && prev.memoStartRow > exercise.rowIndex
+            ? prev.memoStartRow - 1
+            : prev.memoStartRow,
+      }));
+
+      if (!googleAuth.isSignedIn() || !navigator.onLine) {
+        setOutbox(
+          outboxQueue.enqueue({
+            id: generateActionId(),
+            type: 'DELETE_EXERCISE',
+            createdAt: new Date().toISOString(),
+            retryCount: 0,
+            payload: {
+              exerciseId: exercise.id,
+              name: exercise.name,
+              rowIndex: exercise.rowIndex,
+            },
+          })
+        );
+        pushToast(
+          'warning',
+          `"${exercise.name}" supprimé hors-ligne (synchronisé à la prochaine connexion Google).`
+        );
+        return;
+      }
+
+      try {
+        const refreshedBank = await deleteExerciseFromSheet({
+          id: exercise.id,
+          name: exercise.name,
+          rowIndex: exercise.rowIndex,
+        });
+        setExerciseBank({
+          ...refreshedBank,
+          exercises: refreshedBank.exercises.filter(isRealExercise),
+        });
+        pushToast('success', `"${exercise.name}" supprimé de Banque Exo.`);
+      } catch (err) {
+        const detail =
+          err instanceof Error ? err.message : 'Erreur réseau';
+        setOutbox(
+          outboxQueue.enqueue({
+            id: generateActionId(),
+            type: 'DELETE_EXERCISE',
+            createdAt: new Date().toISOString(),
+            retryCount: 1,
+            lastError: detail,
+            payload: {
+              exerciseId: exercise.id,
+              name: exercise.name,
+              rowIndex: exercise.rowIndex,
+            },
+          })
+        );
+        pushToast(
+          'warning',
+          `Suppression de "${exercise.name}" mise en file d'attente — ${detail}`
+        );
+      }
+    },
+    [blockIfReadOnly, pushToast]
+  );
+
   const savePreparation = useCallback(
     async (items: PreparationItem[]) => {
       if (blockIfReadOnly()) return;
@@ -1839,6 +1929,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     deletePlayer,
     addExercise,
     updateExercise,
+    deleteExercise,
     savePreparation,
     saveSessionSynthesis,
     updateArchivedSession,
