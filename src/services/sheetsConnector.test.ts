@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildPlayersAfterDeleteMatrix,
   buildUpdatedSessionsMatrix,
   computeExerciseRowDeltas,
   computeNextCode,
@@ -259,5 +260,20 @@ describe('sheetsConnector parsers & range helpers', () => {
     );
     expect(deletePlayerDeltas.get(4)).toBe(-1);
     expect(deletePlayerDeltas.get(5)).toBe(-1);
+  });
+
+  it('compacts Profils joueurs B4:I matrix safely when deleting a player and clears the vacated row', () => {
+    const sample = SEED_PLAYERS.slice(0, 3); // rows 4, 5, 6
+    const result = buildPlayersAfterDeleteMatrix(sample, sample[1]!.id, 5);
+
+    expect(result.removed).toBe(true);
+    expect(result.endRow1Based).toBe(6);
+    expect(result.remaining).toHaveLength(2);
+    expect(result.remaining[0]?.id).toBe(sample[0]!.id);
+    expect(result.remaining[0]?.rowIndex).toBe(4);
+    expect(result.remaining[1]?.id).toBe(sample[2]!.id);
+    expect(result.remaining[1]?.rowIndex).toBe(5);
+    expect(result.matrix).toHaveLength(3);
+    expect(result.matrix[2]).toEqual(['', '', '', '', '', '', '', '']);
   });
 });

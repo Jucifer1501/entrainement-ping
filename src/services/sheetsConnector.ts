@@ -665,6 +665,105 @@ export async function updatePlayerInSheet(player: Player): Promise<Player> {
 }
 
 /**
+ * Pure helper that removes a target player and builds a bounded B4:I{endRow} matrix
+ * compacting remaining players and clearing the freed trailing row(s) with empty strings.
+ * Never touches rows 1..3, col A, or cols J+.
+ */
+export function buildPlayersAfterDeleteMatrix(
+  existingPlayers: readonly Player[],
+  playerId: string,
+  expectedRowIndex?: number
+): {
+  remaining: Player[];
+  matrix: (string | number)[][];
+  endRow1Based: number;
+  removed: boolean;
+} {
+  const targetIdx = existingPlayers.findIndex((p) =>
+    expectedRowIndex !== undefined
+      ? p.id === playerId && p.rowIndex === expectedRowIndex
+      : p.id === playerId
+  );
+  const fallbackIdx =
+    targetIdx >= 0
+      ? targetIdx
+      : existingPlayers.findIndex((p) => p.id === playerId);
+
+  if (fallbackIdx < 0) {
+    return {
+      remaining: [...existingPlayers],
+      matrix: [],
+      endRow1Based: 4,
+      removed: false,
+    };
+  }
+
+  const maxExistingRow = existingPlayers.reduce(
+    (max, p) => Math.max(max, p.rowIndex),
+    4
+  );
+
+  const remaining: Player[] = existingPlayers
+    .filter((_, idx) => idx !== fallbackIdx)
+    .map((p, idx) => ({
+      ...p,
+      rowIndex: 4 + idx,
+    }));
+
+  const matrix: (string | number)[][] = remaining.map((p) => [
+    p.id,
+    p.name.trim(),
+    p.pointsFftt,
+    p.forehandRubber,
+    p.backhandRubber,
+    p.playStyle.trim(),
+    p.participations,
+    p.active,
+  ]);
+
+  const totalRowsToWrite = Math.max(matrix.length, maxExistingRow - 4 + 1);
+  while (matrix.length < totalRowsToWrite) {
+    matrix.push(['', '', '', '', '', '', '', '']);
+  }
+
+  return {
+    remaining,
+    matrix,
+    endRow1Based: 4 + matrix.length - 1,
+    removed: true,
+  };
+}
+
+/**
+ * Deletes a player safely inside 'Profils joueurs'!B4:I{endRow} without using deleteDimension,
+ * preserving headers (rows 1..3), column A, and any lateral columns J+.
+ */
+export async function deletePlayerFromSheet(
+  playerId: string,
+  expectedRowIndex?: number
+): Promise<Player[]> {
+  const rawRows = await getRawRange(SHEET_RANGES.PLAYERS);
+  const existingPlayers = parsePlayersRows(rawRows);
+  const { remaining, matrix, endRow1Based, removed } =
+    buildPlayersAfterDeleteMatrix(existingPlayers, playerId, expectedRowIndex);
+
+  if (!removed || matrix.length === 0) {
+    return existingPlayers;
+  }
+
+  const targetRange = `'${SHEET_NAMES.PLAYERS}'!B4:I${endRow1Based}`;
+  await sheetsFetch(
+    `/values/${encodeURIComponent(targetRange)}?valueInputOption=USER_ENTERED`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ range: targetRange, values: matrix }),
+    }
+  );
+
+  return remaining;
+}
+
+/**
  * Inserts a new physical row at the end of the chosen Axis section in 'Banque Exo'
  * via spreadsheets.batchUpdate (insertDimension), strictly above the Picot Memo block,
  * then writes the exercise values to A{insertRow}:H{insertRow}.

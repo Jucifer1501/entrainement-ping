@@ -39,6 +39,7 @@ import {
   computeNextCode,
   computeParticipantDeltas,
   deleteArchivedSessionInSheet,
+  deletePlayerFromSheet,
   fetchAllSheetData,
   formatArchivedExerciseDetails,
   reconcileParticipationsInSheet,
@@ -128,6 +129,7 @@ interface AppContextValue {
   syncNow: () => Promise<void>;
   addPlayer: (input: PlayerInput) => Promise<void>;
   updatePlayer: (player: Player) => Promise<void>;
+  deletePlayer: (player: Player) => Promise<void>;
   addExercise: (input: ExerciseInput) => Promise<void>;
   updateExercise: (exercise: Exercise) => Promise<void>;
   savePreparation: (items: PreparationItem[]) => Promise<void>;
@@ -389,6 +391,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 break;
               case 'UPDATE_PLAYER':
                 await updatePlayerInSheet(action.payload);
+                break;
+              case 'DELETE_PLAYER':
+                await deletePlayerFromSheet(
+                  action.payload.playerId,
+                  action.payload.rowIndex
+                );
                 break;
               case 'ADD_EXERCISE':
                 await addExerciseToSheet(action.payload.input);
@@ -1000,6 +1008,74 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           })
         );
         pushToast('warning', `Modification mise en file d'attente.`);
+      }
+    },
+    [blockIfReadOnly, pushToast]
+  );
+
+  const deletePlayer = useCallback(
+    async (player: Player) => {
+      if (blockIfReadOnly()) return;
+
+      // Optimistically remove player and uncheck presence
+      setPlayers((prev) =>
+        prev
+          .filter(
+            (p) => !(p.id === player.id && p.rowIndex === player.rowIndex)
+          )
+          .map((p, idx) => ({ ...p, rowIndex: 4 + idx }))
+      );
+      setPresentPlayerIds((prev) => prev.filter((id) => id !== player.id));
+
+      if (!googleAuth.isSignedIn() || !navigator.onLine) {
+        setOutbox(
+          outboxQueue.enqueue({
+            id: generateActionId(),
+            type: 'DELETE_PLAYER',
+            createdAt: new Date().toISOString(),
+            retryCount: 0,
+            payload: {
+              playerId: player.id,
+              rowIndex: player.rowIndex,
+              name: player.name,
+            },
+          })
+        );
+        pushToast(
+          'warning',
+          `${player.name} supprimé hors-ligne (synchronisé à la prochaine connexion Google).`
+        );
+        return;
+      }
+
+      try {
+        const refreshed = await deletePlayerFromSheet(
+          player.id,
+          player.rowIndex
+        );
+        setPlayers(refreshed);
+        pushToast('success', `${player.name} supprimé de Google Sheets.`);
+      } catch (err) {
+        const detail =
+          err instanceof Error ? err.message : 'Erreur réseau';
+        setOutbox(
+          outboxQueue.enqueue({
+            id: generateActionId(),
+            type: 'DELETE_PLAYER',
+            createdAt: new Date().toISOString(),
+            retryCount: 1,
+            lastError: detail,
+            payload: {
+              playerId: player.id,
+              rowIndex: player.rowIndex,
+              name: player.name,
+            },
+          })
+        );
+        pushToast(
+          'warning',
+          `Suppression de ${player.name} mise en file d'attente — ${detail}`
+        );
       }
     },
     [blockIfReadOnly, pushToast]
@@ -1753,6 +1829,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     syncNow,
     addPlayer,
     updatePlayer,
+    deletePlayer,
     addExercise,
     updateExercise,
     savePreparation,

@@ -225,6 +225,18 @@ export type OutboxAction =
     }
   | {
       id: string;
+      type: 'DELETE_PLAYER';
+      createdAt: string;
+      retryCount: number;
+      lastError?: string;
+      payload: {
+        playerId: string;
+        rowIndex: number;
+        name: string;
+      };
+    }
+  | {
+      id: string;
       type: 'ADD_EXERCISE';
       createdAt: string;
       retryCount: number;
