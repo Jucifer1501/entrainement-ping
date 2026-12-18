@@ -16,6 +16,8 @@ import {
   RefreshCw,
   Sparkles,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   Trophy,
   Users,
 } from 'lucide-react';
@@ -31,6 +33,7 @@ import {
   computePlayerAttendance,
   groupArchivedSessions,
 } from '@/services/attendance';
+import { computeExerciseUsageStats } from '@/services/exerciseStats';
 
 export function HistoriqueModule() {
   const {
@@ -87,6 +90,12 @@ export function HistoriqueModule() {
   const attendanceAudit = useMemo(
     () => computePlayerAttendance(groupedSessions, players),
     [groupedSessions, players]
+  );
+
+  // Top 5 most performed & 5 least performed exercises (excluding Axe 1 & Axe 2)
+  const exerciseUsage = useMemo(
+    () => computeExerciseUsageStats(groupedSessions, exerciseBank.exercises, 5),
+    [groupedSessions, exerciseBank.exercises]
   );
 
   // Wall-clock training volume (deduplicates parallel Groupe A / Groupe B slots)
@@ -340,6 +349,138 @@ export function HistoriqueModule() {
                 .map((u) => `${u.name} (${u.count}×)`)
                 .join(', ')}
             </div>
+          )}
+        </section>
+      </div>
+
+      {/* Top 5 Most & Least Performed Exercises (excluding Axe 1 & Axe 2) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Top 5 Most Performed */}
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 lg:col-span-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-base font-bold text-white">
+              <TrendingUp className="h-5 w-5 text-amber-400" />
+              Top 5 — Plus effectués
+            </h3>
+            <span className="rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-400">
+              Hors Axe 1 &amp; 2
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {exerciseUsage.mostDone.map((item, idx) => {
+              const barPct = Math.max(
+                8,
+                Math.round((item.count / exerciseUsage.maxCount) * 100)
+              );
+              return (
+                <div
+                  key={`most-${item.key}`}
+                  className="rounded-xl border border-zinc-800/80 bg-zinc-950 p-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <span
+                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-black tabular-nums ${
+                          idx === 0
+                            ? 'bg-amber-400 text-zinc-950'
+                            : idx === 1
+                              ? 'bg-zinc-300 text-zinc-950'
+                              : idx === 2
+                                ? 'bg-amber-700 text-white'
+                                : 'bg-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-white">
+                          {item.name}
+                        </p>
+                        <p className="truncate text-[11px] text-zinc-400">
+                          {item.axis}
+                          {item.totalMinutes > 0 && ` • ${item.totalMinutes} min`}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold tabular-nums text-amber-300">
+                      {item.count}×
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-amber-500 to-amber-300 transition-all duration-300"
+                      style={{ width: `${barPct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+
+            {exerciseUsage.mostDone.length === 0 && (
+              <p className="py-8 text-center text-sm text-zinc-500">
+                Aucun exercice hors Axe 1 &amp; 2 encore archivé.
+              </p>
+            )}
+          </div>
+        </section>
+
+        {/* Top 5 Least Performed */}
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 lg:col-span-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-base font-bold text-white">
+              <TrendingDown className="h-5 w-5 text-sky-400" />
+              Top 5 — Moins effectués
+            </h3>
+            <span className="rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-400">
+              Hors Axe 1 &amp; 2
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {exerciseUsage.leastDone.map((item, idx) => (
+              <div
+                key={`least-${item.key}`}
+                className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950 p-3"
+              >
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-sky-500/15 text-xs font-black tabular-nums text-sky-300">
+                    {idx + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-white">
+                      {item.name}
+                    </p>
+                    <p className="truncate text-[11px] text-zinc-400">
+                      {item.axis}
+                      {item.lastDate && ` • dernier : ${item.lastDate}`}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                    item.count === 0
+                      ? 'bg-sky-500/15 text-sky-300'
+                      : 'bg-zinc-800 text-zinc-300'
+                  }`}
+                >
+                  {item.count === 0 ? 'Jamais (0×)' : `${item.count}×`}
+                </span>
+              </div>
+            ))}
+
+            {exerciseUsage.leastDone.length === 0 && (
+              <p className="py-8 text-center text-sm text-zinc-500">
+                Aucun exercice hors Axe 1 &amp; 2 dans la banque.
+              </p>
+            )}
+          </div>
+
+          {exerciseUsage.neverDoneCount > 5 && (
+            <p className="mt-3 text-[11px] text-zinc-400">
+              {exerciseUsage.neverDoneCount} exercices hors Axe 1 &amp; 2 n’ont
+              pas encore été effectués (sélection variée par axe).
+            </p>
           )}
         </section>
       </div>
