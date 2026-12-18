@@ -19,13 +19,19 @@ const RUBBER_STYLES: Record<RubberType, string> = {
 export function RubberBadge({
   side,
   rubber,
+  compact = false,
 }: {
   side: 'CD' | 'RV';
   rubber: RubberType;
+  compact?: boolean;
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs ${RUBBER_STYLES[rubber]}`}
+      className={`inline-flex items-center rounded-md border ${
+        compact
+          ? 'gap-0.5 px-1.5 py-0.5 text-[10px] leading-none'
+          : 'gap-1 px-2 py-0.5 text-xs'
+      } ${RUBBER_STYLES[rubber]}`}
     >
       <span className="opacity-70">{side}</span>
       <span>{rubber}</span>

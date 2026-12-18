@@ -400,15 +400,15 @@ export function EffectifModule() {
         )}
 
         {/* Search & Filters */}
-        <div className="flex flex-col gap-2.5 sm:flex-row">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Rechercher un joueur, style, plaque..."
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-900 py-3 pl-10 pr-4 text-sm text-white placeholder-zinc-500 outline-none focus:border-amber-500"
+              className="w-full rounded-xl border border-zinc-800 bg-zinc-900 py-2 pl-9 pr-3 text-sm text-white placeholder-zinc-500 outline-none focus:border-amber-500"
             />
           </div>
 
@@ -424,7 +424,7 @@ export function EffectifModule() {
                 key={val}
                 type="button"
                 onClick={() => setFilterMode(val)}
-                className={`min-h-[44px] rounded-xl px-3 text-xs font-semibold transition ${
+                className={`min-h-[38px] rounded-xl px-3 text-xs font-semibold transition ${
                   filterMode === val
                     ? 'bg-zinc-100 text-zinc-950'
                     : 'border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white'
@@ -438,7 +438,7 @@ export function EffectifModule() {
 
         {/* Quick selection actions */}
         <div className="flex items-center justify-between text-xs text-zinc-400">
-          <span>Touchez la case (48px) pour pointer les présents</span>
+          <span>Touchez une carte pour pointer un présent</span>
           <div className="flex gap-3">
             <button
               type="button"
@@ -457,114 +457,133 @@ export function EffectifModule() {
           </div>
         </div>
 
-        {/* Player list */}
-        <div className="space-y-2">
+        {/* Compact multi-column player grid */}
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {filteredPlayers.map((player) => {
             const isPresent = presentSet.has(player.id);
             const isSpecial = hasSpecialRubber(player);
+            const participationsCount =
+              realParticipationsById?.get(player.id) ?? player.participations;
 
             return (
               <div
                 key={`${player.id}-${player.rowIndex}`}
-                className={`flex items-center gap-3 rounded-2xl border p-3 transition ${
+                role="checkbox"
+                tabIndex={0}
+                aria-checked={isPresent}
+                aria-label={`Pointer ${player.name} présent`}
+                onClick={() => togglePlayerPresence(player.id)}
+                onKeyDown={(e) => {
+                  if (e.key === ' ' || e.key === 'Enter') {
+                    e.preventDefault();
+                    togglePlayerPresence(player.id);
+                  }
+                }}
+                className={`group flex min-h-[72px] cursor-pointer flex-col justify-between gap-2 rounded-xl border p-2.5 transition select-none active:scale-[0.98] ${
                   isPresent
-                    ? 'border-amber-500/50 bg-amber-500/[0.06]'
-                    : 'border-zinc-800/90 bg-zinc-900/60 hover:border-zinc-700'
-                } ${player.active === 'Non' ? 'opacity-65' : ''}`}
+                    ? 'border-amber-400/80 bg-amber-500/15 shadow-sm shadow-amber-500/10'
+                    : 'border-zinc-800/90 bg-zinc-900/65 hover:border-zinc-700 hover:bg-zinc-900'
+                } ${player.active === 'Non' ? 'opacity-60' : ''}`}
               >
-                {/* >= 48px touch checkbox */}
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={isPresent}
-                  aria-label={`Pointer ${player.name} présent`}
-                  onClick={() => togglePlayerPresence(player.id)}
-                  className={`flex h-12 w-12 min-h-[48px] min-w-[48px] shrink-0 items-center justify-center rounded-xl border-2 transition active:scale-95 ${
-                    isPresent
-                      ? 'border-amber-400 bg-amber-500 text-zinc-950 shadow-md shadow-amber-500/20'
-                      : 'border-zinc-700 bg-zinc-950 text-transparent hover:border-zinc-500'
-                  }`}
-                >
-                  <Check className="h-6 w-6 stroke-[3]" />
-                </button>
+                {/* Row 1: Check + Name + Points */}
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition ${
+                      isPresent
+                        ? 'border-amber-400 bg-amber-500 text-zinc-950'
+                        : 'border-zinc-700 bg-zinc-950 text-transparent group-hover:border-zinc-500'
+                    }`}
+                  >
+                    <Check className="h-3.5 w-3.5 stroke-[3]" />
+                  </span>
 
-                {/* Info */}
-                <div
-                  className="min-w-0 flex-1 cursor-pointer"
-                  onClick={() => togglePlayerPresence(player.id)}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-base font-bold text-white">
-                      {player.name}
-                    </span>
-                    <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-xs font-bold tabular-nums text-amber-300">
-                      {player.pointsFftt} pts
-                    </span>
-                    {isSpecial && (
-                      <span className="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                        Spécial
-                      </span>
-                    )}
-                    {player.active === 'Non' && (
-                      <span className="rounded-md bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase text-zinc-400">
-                        Inactif
-                      </span>
-                    )}
-                  </div>
+                  <span
+                    className="min-w-0 flex-1 truncate text-xs font-bold text-white sm:text-[13px]"
+                    title={
+                      player.playStyle
+                        ? `${player.name} — ${player.playStyle}`
+                        : player.name
+                    }
+                  >
+                    {player.name}
+                  </span>
 
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <RubberBadge side="CD" rubber={player.forehandRubber} />
-                    <RubberBadge side="RV" rubber={player.backhandRubber} />
-                    {player.playStyle && (
-                      <span className="truncate text-xs text-zinc-400">
-                        • {player.playStyle}
-                      </span>
-                    )}
-                  </div>
+                  <span className="shrink-0 text-[11px] font-bold tabular-nums text-amber-300">
+                    {player.pointsFftt}
+                  </span>
                 </div>
 
-                {/* Participations & Edit */}
-                <div className="flex shrink-0 flex-col items-end gap-1.5">
-                  <span
-                    className="inline-flex items-center gap-1 rounded-full bg-zinc-950 px-2.5 py-0.5 text-xs font-medium tabular-nums text-zinc-300"
-                    title="Participations"
-                  >
-                    <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
-                    {realParticipationsById?.get(player.id) ??
-                      player.participations}
-                  </span>
-                  {!isReadOnly && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingPlayer(player);
-                          setModalOpen(true);
-                        }}
-                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-600 hover:text-white"
-                        aria-label={`Modifier ${player.name}`}
-                        title={`Modifier ${player.name}`}
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletingPlayer(player)}
-                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-400 transition hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300"
-                        aria-label={`Supprimer ${player.name}`}
-                        title={`Supprimer ${player.name}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  )}
+                {/* Row 2: Compact Rubbers + Participations + Discrete Actions */}
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1">
+                    <RubberBadge
+                      side="CD"
+                      rubber={player.forehandRubber}
+                      compact
+                    />
+                    <RubberBadge
+                      side="RV"
+                      rubber={player.backhandRubber}
+                      compact
+                    />
+                    {player.active === 'Non' && (
+                      <span className="rounded bg-zinc-800 px-1 py-0.5 text-[9px] font-semibold uppercase text-zinc-400">
+                        Off
+                      </span>
+                    )}
+                    {isSpecial && (
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                        title="Revêtement spécial (Picot long / Anti-top)"
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <span
+                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold tabular-nums text-zinc-400"
+                      title={`${participationsCount} participation(s)`}
+                    >
+                      <UserCheck className="h-3 w-3 text-emerald-400" />
+                      {participationsCount}
+                    </span>
+                    {!isReadOnly && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingPlayer(player);
+                            setModalOpen(true);
+                          }}
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-500 transition hover:bg-zinc-800 hover:text-white"
+                          aria-label={`Modifier ${player.name}`}
+                          title={`Modifier ${player.name}`}
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingPlayer(player);
+                          }}
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-500 transition hover:bg-red-500/15 hover:text-red-300"
+                          aria-label={`Supprimer ${player.name}`}
+                          title={`Supprimer ${player.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
             );
           })}
 
           {filteredPlayers.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-zinc-800 py-10 text-center text-sm text-zinc-500">
+            <div className="col-span-full rounded-2xl border border-dashed border-zinc-800 py-10 text-center text-sm text-zinc-500">
               Aucun joueur trouvé pour ce filtre.
             </div>
           )}
@@ -572,7 +591,7 @@ export function EffectifModule() {
       </section>
 
       {/* Right column: Automatic Pairings & Tap-to-Swap */}
-      <section className="space-y-4 lg:col-span-5">
+      <section className="space-y-4 lg:sticky lg:top-20 lg:col-span-5 lg:self-start">
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
