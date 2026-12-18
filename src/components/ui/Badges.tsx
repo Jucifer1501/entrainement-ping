@@ -47,6 +47,13 @@ const PICOT_STYLES: Record<PicotCompatibility, string> = {
   'Non adapté': 'bg-zinc-800 text-zinc-400 border-zinc-700',
 };
 
+const PICOT_LABELS: Record<PicotCompatibility, string> = {
+  'Spécifique Picot': 'Spécifique Picot',
+  Adapté: 'Picot: Adapté',
+  'À adapter': 'Picot: À adapter',
+  'Non adapté': 'Picot: Non adapté',
+};
+
 export function PicotBadge({
   compatibility,
 }: {
@@ -56,7 +63,7 @@ export function PicotBadge({
     <span
       className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs ${PICOT_STYLES[compatibility]}`}
     >
-      {compatibility}
+      {PICOT_LABELS[compatibility]}
     </span>
   );
 }
