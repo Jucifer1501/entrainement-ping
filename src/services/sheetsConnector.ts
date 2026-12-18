@@ -18,6 +18,11 @@ import type {
   SessionLogRow,
 } from '@/types';
 import { getConfiguredSpreadsheetId, googleAuth } from './googleAuth';
+import {
+  computePlayerAttendance,
+  groupArchivedSessions,
+  parseParticipantList,
+} from './attendance';
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 
@@ -347,12 +352,7 @@ export function parseSessionRows(rows: unknown[][]): SessionLogRow[] {
     if (!date && !exerciseName) return;
 
     const rawParticipants = String(row[6] ?? '').trim();
-    const participants = rawParticipants
-      ? rawParticipants
-          .split(/[,;]+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : [];
+    const participants = parseParticipantList(rawParticipants);
 
     sessions.push({
       rowIndex,
@@ -1394,4 +1394,44 @@ export async function deleteArchivedSessionInSheet(
   }
 
   return fetchAllSheetData();
+}
+
+/**
+ * Reconciles 'Profils joueurs'!H{row} with the exact per-session participation count
+ * computed directly from 'Séances'!B7:I500 so historical drift is eliminated in 1 atomic write.
+ */
+export async function reconcileParticipationsInSheet(): Promise<{
+  updatedCount: number;
+  snapshot: FullSheetSnapshot;
+}> {
+  const snapshot = await fetchAllSheetData();
+  const grouped = groupArchivedSessions(snapshot.sessions);
+  const audit = computePlayerAttendance(grouped, snapshot.players);
+
+  if (audit.driftedPlayers.length === 0) {
+    return { updatedCount: 0, snapshot };
+  }
+
+  const batchData = audit.driftedPlayers
+    .filter((entry) => entry.player.rowIndex >= 4)
+    .map((entry) => ({
+      range: `'${SHEET_NAMES.PLAYERS}'!H${entry.player.rowIndex}`,
+      values: [[entry.participations]],
+    }));
+
+  if (batchData.length > 0) {
+    await sheetsFetch('/values:batchUpdate', {
+      method: 'POST',
+      body: JSON.stringify({
+        valueInputOption: 'USER_ENTERED',
+        data: batchData,
+      }),
+    });
+  }
+
+  const refreshed = await fetchAllSheetData();
+  return {
+    updatedCount: batchData.length,
+    snapshot: refreshed,
+  };
 }

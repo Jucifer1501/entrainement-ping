@@ -41,6 +41,7 @@ import {
   deleteArchivedSessionInSheet,
   fetchAllSheetData,
   formatArchivedExerciseDetails,
+  reconcileParticipationsInSheet,
   savePreparationToSheet,
   saveSynthesisToSheet,
   sessionRowKey,
@@ -139,6 +140,7 @@ interface AppContextValue {
     payload: ArchivedSessionUpdatePayload
   ) => Promise<void>;
   deleteArchivedSession: (sessionKey: string) => Promise<void>;
+  reconcileParticipations: () => Promise<void>;
   archiveSession: (payload: SessionClosurePayload) => Promise<{
     queued: boolean;
     alreadyArchived?: boolean;
@@ -1436,6 +1438,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
+  const reconcileParticipations = useCallback(async () => {
+    if (blockIfReadOnly()) return;
+    if (!googleAuth.isSignedIn() || !navigator.onLine) {
+      pushToast(
+        'warning',
+        'Connexion Google requise pour resynchroniser Profils joueurs.'
+      );
+      return;
+    }
+
+    try {
+      const { updatedCount, snapshot } = await reconcileParticipationsInSheet();
+      applyFetchedSnapshot(getConfiguredSpreadsheetId(), snapshot);
+      if (updatedCount === 0) {
+        pushToast('info', 'Les compteurs de participations sont déjà à jour.');
+      } else {
+        pushToast(
+          'success',
+          `${updatedCount} compteur(s) de participations resynchronisé(s) dans Profils joueurs.`
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Erreur de resynchronisation.';
+      pushToast('error', msg);
+    }
+  }, [applyFetchedSnapshot, blockIfReadOnly, pushToast]);
+
   const applyLocalClosureOptimistically = useCallback(
     (payload: SessionClosurePayload) => {
       const completed = payload.exercises.filter((e) => e.completed);
@@ -1661,6 +1691,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     saveSessionSynthesis,
     updateArchivedSession,
     deleteArchivedSession,
+    reconcileParticipations,
     archiveSession,
     toasts,
     pushToast,

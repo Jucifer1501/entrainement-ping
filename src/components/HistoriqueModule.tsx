@@ -13,6 +13,7 @@ import {
   Flame,
   History,
   Loader2,
+  RefreshCw,
   Sparkles,
   Trash2,
   Trophy,
@@ -23,9 +24,13 @@ import { RubberBadge } from '@/components/ui/Badges';
 import { SessionSynthesisModal } from '@/components/SessionSynthesisModal';
 import { EditArchivedSessionModal } from '@/components/EditArchivedSessionModal';
 import {
-  computeWallClockMinutes,
+  extractGroupTag,
   type ArchivedSessionGroup,
 } from '@/services/sessionSynthesis';
+import {
+  computePlayerAttendance,
+  groupArchivedSessions,
+} from '@/services/attendance';
 
 export function HistoriqueModule() {
   const {
@@ -36,6 +41,7 @@ export function HistoriqueModule() {
     saveSessionSynthesis,
     updateArchivedSession,
     deleteArchivedSession,
+    reconcileParticipations,
     isReadOnly,
   } = useApp();
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -46,6 +52,17 @@ export function HistoriqueModule() {
   const [deletingSession, setDeletingSession] =
     useState<ArchivedSessionGroup | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
+
+  const handleReconcile = async () => {
+    if (reconciling) return;
+    setReconciling(true);
+    try {
+      await reconcileParticipations();
+    } finally {
+      setReconciling(false);
+    }
+  };
 
   const handleConfirmDelete = async () => {
     if (!deletingSession || deletingBusy) return;
@@ -61,86 +78,54 @@ export function HistoriqueModule() {
     }
   };
 
-  const groupedSessions = useMemo<ArchivedSessionGroup[]>(() => {
-    const map = new Map<string, ArchivedSessionGroup>();
-
-    for (const row of sessions) {
-      const key = row.sessionId || `DATE-${row.date}`;
-      const existing = map.get(key);
-      if (!existing) {
-        map.set(key, {
-          key,
-          sessionId: row.sessionId,
-          date: row.date,
-          totalMinutes: row.durationMin,
-          participants: [...row.participants],
-          rows: [row],
-        });
-      } else {
-        existing.rows.push(row);
-        for (const p of row.participants) {
-          if (!existing.participants.includes(p)) {
-            existing.participants.push(p);
-          }
-        }
-      }
-    }
-
-    return Array.from(map.values())
-      .map((group) => ({
-        ...group,
-        totalMinutes: computeWallClockMinutes(group.rows),
-      }))
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [sessions]);
-
-  const totalVolumeMinutes = useMemo(
-    () => sessions.reduce((sum, s) => sum + s.durationMin, 0),
+  const groupedSessions = useMemo<ArchivedSessionGroup[]>(
+    () => groupArchivedSessions(sessions),
     [sessions]
   );
 
-  const avgParticipants = useMemo(() => {
-    if (groupedSessions.length === 0) return 0;
-    const total = groupedSessions.reduce(
-      (sum, g) => sum + g.participants.length,
-      0
-    );
-    return Math.round((total / groupedSessions.length) * 10) / 10;
-  }, [groupedSessions]);
+  // Exact per-player attendance computed directly from distinct archived sessions in 'Séances'
+  const attendanceAudit = useMemo(
+    () => computePlayerAttendance(groupedSessions, players),
+    [groupedSessions, players]
+  );
 
-  // Volume distribution by Axis
+  // Wall-clock training volume (deduplicates parallel Groupe A / Groupe B slots)
+  const totalVolumeMinutes = useMemo(
+    () => groupedSessions.reduce((sum, g) => sum + g.totalMinutes, 0),
+    [groupedSessions]
+  );
+
+  const avgParticipants = attendanceAudit.avgParticipantsPerSession;
+
+  // Volume distribution by Axis (deduplicating parallel A/B rows on the same axis+slot)
   const axisDistribution = useMemo(() => {
     const totals = new Map<string, number>();
-    for (const row of sessions) {
-      const axis = row.axis || 'Autre';
-      totals.set(axis, (totals.get(axis) ?? 0) + row.durationMin);
+    let axisSum = 0;
+
+    for (const group of groupedSessions) {
+      const seenAxisSlots = new Set<string>();
+      for (const row of group.rows) {
+        const axis = row.axis || 'Autre';
+        const { groupTag } = extractGroupTag(row.details);
+        const slotDedupKey = groupTag
+          ? `${group.key}::${row.order}::${axis}`
+          : `${group.key}::row-${row.rowIndex}`;
+        if (seenAxisSlots.has(slotDedupKey)) continue;
+        seenAxisSlots.add(slotDedupKey);
+
+        totals.set(axis, (totals.get(axis) ?? 0) + row.durationMin);
+        axisSum += row.durationMin;
+      }
     }
-    const entries = Array.from(totals.entries())
+
+    return Array.from(totals.entries())
       .map(([axis, minutes]) => ({
         axis,
         minutes,
-        pct:
-          totalVolumeMinutes > 0
-            ? Math.round((minutes / totalVolumeMinutes) * 100)
-            : 0,
+        pct: axisSum > 0 ? Math.round((minutes / axisSum) * 100) : 0,
       }))
       .sort((a, b) => b.minutes - a.minutes);
-
-    return entries;
-  }, [sessions, totalVolumeMinutes]);
-
-  // Player attendance leaderboard
-  const attendanceRanking = useMemo(() => {
-    const sorted = [...players].sort(
-      (a, b) =>
-        b.participations - a.participations || b.pointsFftt - a.pointsFftt
-    );
-    const maxParticipations = Math.max(
-      1,
-      ...sorted.map((p) => p.participations)
-    );
-    return { sorted, maxParticipations };
-  }, [players]);
+  }, [groupedSessions]);
 
   return (
     <div className="space-y-6">
@@ -238,19 +223,53 @@ export function HistoriqueModule() {
           </div>
         </section>
 
-        {/* Attendance Leaderboard */}
+        {/* Attendance Leaderboard (computed directly from archived sessions in 'Séances') */}
         <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 lg:col-span-6">
-          <h3 className="mb-4 flex items-center gap-2 text-base font-bold text-white">
-            <Trophy className="h-5 w-5 text-amber-400" />
-            Classement d’assiduité
-          </h3>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-base font-bold text-white">
+              <Trophy className="h-5 w-5 text-amber-400" />
+              Classement d’assiduité
+            </h3>
+            {attendanceAudit.totalSessions > 0 && (
+              <span className="text-xs text-zinc-400">
+                Calculé sur {attendanceAudit.totalSessions} séance
+                {attendanceAudit.totalSessions > 1 ? 's' : ''}
+              </span>
+            )}
+          </div>
+
+          {!isReadOnly && attendanceAudit.driftedPlayers.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+              <span>
+                Écart détecté avec{' '}
+                <code className="text-amber-100">Profils joueurs!H</code> pour{' '}
+                <strong>{attendanceAudit.driftedPlayers.length}</strong>{' '}
+                joueur(s).
+              </span>
+              <button
+                type="button"
+                disabled={reconciling}
+                onClick={() => void handleReconcile()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${reconciling ? 'animate-spin' : ''}`}
+                />
+                {reconciling ? 'Sync...' : 'Aligner Sheets'}
+              </button>
+            </div>
+          )}
 
           <div className="space-y-2.5">
-            {attendanceRanking.sorted.map((player, idx) => {
-              const barPct = Math.round(
-                (player.participations / attendanceRanking.maxParticipations) *
-                  100
-              );
+            {attendanceAudit.entries.map((entry, idx) => {
+              const { player, participations, attendancePct, hasDrift, sheetParticipations } =
+                entry;
+              const barPct =
+                participations > 0
+                  ? Math.round(
+                      (participations / attendanceAudit.maxParticipations) * 100
+                    )
+                  : 0;
               return (
                 <div
                   key={`${player.id}-${player.rowIndex}`}
@@ -260,11 +279,11 @@ export function HistoriqueModule() {
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span
                         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-black tabular-nums ${
-                          idx === 0
+                          idx === 0 && participations > 0
                             ? 'bg-amber-400 text-zinc-950'
-                            : idx === 1
+                            : idx === 1 && participations > 0
                               ? 'bg-zinc-300 text-zinc-950'
-                              : idx === 2
+                              : idx === 2 && participations > 0
                                 ? 'bg-amber-700 text-white'
                                 : 'bg-zinc-800 text-zinc-400'
                         }`}
@@ -284,21 +303,44 @@ export function HistoriqueModule() {
                         <RubberBadge side="CD" rubber={player.forehandRubber} />
                         <RubberBadge side="RV" rubber={player.backhandRubber} />
                       </div>
-                      <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold tabular-nums text-emerald-300">
-                        {player.participations}×
+                      <span
+                        className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold tabular-nums text-emerald-300"
+                        title={
+                          hasDrift
+                            ? `Séances réelles : ${participations} (Profils joueurs!H indique ${sheetParticipations})`
+                            : `${participations} séance(s) sur ${attendanceAudit.totalSessions}`
+                        }
+                      >
+                        {participations}×
+                        {attendanceAudit.totalSessions > 0 && (
+                          <span className="ml-1 font-normal text-emerald-300/75">
+                            ({attendancePct}%)
+                          </span>
+                        )}
                       </span>
                     </div>
                   </div>
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
                     <div
-                      className="h-full rounded-full bg-emerald-500"
-                      style={{ width: `${Math.max(2, barPct)}%` }}
+                      className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                      style={{ width: `${barPct}%` }}
                     />
                   </div>
                 </div>
               );
             })}
           </div>
+
+          {attendanceAudit.unmatchedParticipants.length > 0 && (
+            <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-[11px] text-zinc-400">
+              <span className="font-semibold text-zinc-300">
+                Participants hors fiche profil :
+              </span>{' '}
+              {attendanceAudit.unmatchedParticipants
+                .map((u) => `${u.name} (${u.count}×)`)
+                .join(', ')}
+            </div>
+          )}
         </section>
       </div>
 

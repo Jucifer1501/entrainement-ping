@@ -18,6 +18,10 @@ import {
 import { useApp } from '@/context/AppContext';
 import { RubberBadge } from '@/components/ui/Badges';
 import { hasSpecialRubber } from '@/services/pairings';
+import {
+  computePlayerAttendance,
+  groupArchivedSessions,
+} from '@/services/attendance';
 import type {
   ActiveStatus,
   Player,
@@ -242,6 +246,7 @@ function PlayerModal({ initialPlayer, onClose, onSubmit }: PlayerModalProps) {
 export function EffectifModule() {
   const {
     players,
+    sessions,
     presentPlayerIds,
     presentPlayers,
     presentSpecialPlayers,
@@ -275,6 +280,12 @@ export function EffectifModule() {
     () => new Set(presentPlayerIds),
     [presentPlayerIds]
   );
+
+  const realParticipationsById = useMemo(() => {
+    if (sessions.length === 0) return null;
+    const grouped = groupArchivedSessions(sessions);
+    return computePlayerAttendance(grouped, players).countsByPlayerId;
+  }, [sessions, players]);
 
   const filteredPlayers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -499,7 +510,8 @@ export function EffectifModule() {
                     title="Participations"
                   >
                     <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
-                    {player.participations}
+                    {realParticipationsById?.get(player.id) ??
+                      player.participations}
                   </span>
                   {!isReadOnly && (
                     <button
