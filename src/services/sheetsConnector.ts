@@ -193,26 +193,68 @@ function isMemoHeaderRow(row: unknown[]): boolean {
   );
 }
 
+/**
+ * Detects generic section/axis headings (e.g. "AXE 1", "AXE 2 : ...", "AX 2", "🔥 AXE 3 - ...",
+ * "MATCHS & SITUATIONS DE JEU") that must NEVER be treated or counted as real exercises.
+ */
+export function isGenericAxisLabel(raw: string): boolean {
+  const cleaned = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^[^\p{L}\p{N}]+/u, '')
+    .trim()
+    .toUpperCase();
+
+  if (!cleaned) return false;
+
+  if (/^AXE?\s*\d+(?:\b|\s*[:\-–—.])/.test(cleaned)) return true;
+  if (/^AXE?\s*[:\-–—]/.test(cleaned)) return true;
+  if (/^AXE?\s*$/.test(cleaned)) return true;
+
+  if (
+    /^MATCHS?\s*(?:&|ET)\s*SITUATIONS?(?:\s+DE\s+JEU)?$/.test(cleaned) ||
+    cleaned === 'SITUATIONS DE JEU' ||
+    cleaned === 'MATCHS A THEME'
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function isRealExercise(exo: Pick<Exercise, 'id' | 'name'>): boolean {
+  const name = exo.name.trim();
+  if (!name) return false;
+  if (isGenericAxisLabel(name)) return false;
+  return true;
+}
+
 function isAxisSectionHeaderRow(row: unknown[]): boolean {
   const colA = String(row[0] ?? '').trim();
   const colB = String(row[1] ?? '').trim();
   const colC = String(row[2] ?? '').trim();
+  const colD = String(row[3] ?? '').trim();
+  const colE = String(row[4] ?? '').trim();
 
-  // Real exercises have an EXO-xxx code in column A
-  if (/^EXO-\d+/i.test(colA)) return false;
-
-  const candidate = (colA || colB).toUpperCase();
-  if (!candidate) return false;
-
-  if (
-    /\bAXE\s*\d+/i.test(candidate) ||
-    candidate.startsWith('AXE ') ||
-    candidate.startsWith('AXE:') ||
-    candidate.includes('MATCHS & SITUATIONS') ||
-    candidate.includes('MATCHS ET SITUATIONS') ||
-    (colA !== '' && colB === '' && colC === '')
-  ) {
+  // If the "exercise name" cell itself is a generic axis heading (AXE 1, AX 2, etc.)
+  if (colC && isGenericAxisLabel(colC)) {
     return true;
+  }
+
+  // Real exercises normally have an EXO-xxx code in column A and a real name in col C
+  if (/^EXO-\d+/i.test(colA)) {
+    return colC === '' && isGenericAxisLabel(colB);
+  }
+
+  if (isGenericAxisLabel(colA)) return true;
+  if (!colC && isGenericAxisLabel(colB)) return true;
+
+  // Banner/divider row with only one filled cell across A..C and no focus/description
+  if (!colD && !colE) {
+    const filledHeaderCells = [colA, colB, colC].filter(Boolean);
+    if (filledHeaderCells.length === 1) {
+      return true;
+    }
   }
 
   return false;
@@ -262,11 +304,15 @@ export function parseExerciseBankRows(rows: unknown[][]): ExerciseBankData {
 
     if (isAxisSectionHeaderRow(row)) {
       const headerLabel =
-        String(row[0] ?? '').trim() || String(row[1] ?? '').trim();
-      currentSection = headerLabel;
-      axesSet.add(headerLabel);
-      if (axisLastRow[headerLabel] === undefined) {
-        axisLastRow[headerLabel] = rowIndex;
+        String(row[0] ?? '').trim() ||
+        String(row[1] ?? '').trim() ||
+        String(row[2] ?? '').trim();
+      if (headerLabel) {
+        currentSection = headerLabel;
+        axesSet.add(headerLabel);
+        if (axisLastRow[headerLabel] === undefined) {
+          axisLastRow[headerLabel] = rowIndex;
+        }
       }
       continue;
     }
@@ -287,6 +333,16 @@ export function parseExerciseBankRows(rows: unknown[][]): ExerciseBankData {
     // Skip stray non-exercise lines (no EXO code and no exercise name)
     if (!/^EXO-\d+/i.test(id) && !name) continue;
 
+    const resolvedName = name || id;
+    if (isGenericAxisLabel(resolvedName)) {
+      currentSection = resolvedName;
+      axesSet.add(resolvedName);
+      if (axisLastRow[resolvedName] === undefined) {
+        axisLastRow[resolvedName] = rowIndex;
+      }
+      continue;
+    }
+
     const resolvedAxis = axisCol || currentSection || 'Général';
     axesSet.add(resolvedAxis);
     axisLastRow[resolvedAxis] = rowIndex;
@@ -299,7 +355,7 @@ export function parseExerciseBankRows(rows: unknown[][]): ExerciseBankData {
       id: id || `EXO-R${rowIndex}`,
       axis: resolvedAxis,
       sectionTitle: currentSection || resolvedAxis,
-      name: name || id,
+      name: resolvedName,
       technicalFocus: String(row[3] ?? '').trim(),
       description: String(row[4] ?? '').trim(),
       basketSuitability: normalizeBasket(row[5]),

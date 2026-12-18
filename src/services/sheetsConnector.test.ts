@@ -6,6 +6,7 @@ import {
   computeNextCode,
   computeParticipantDeltas,
   findFirstFreeRow,
+  isGenericAxisLabel,
   normalizeGroupeCible,
   normalizeNiveauCible,
   normalizeSheetDate,
@@ -275,5 +276,47 @@ describe('sheetsConnector parsers & range helpers', () => {
     expect(result.remaining[1]?.rowIndex).toBe(5);
     expect(result.matrix).toHaveLength(3);
     expect(result.matrix[2]).toEqual(['', '', '', '', '', '', '', '']);
+  });
+
+  it('excludes generic axis headings (AXE 1, AX 2, col B/C banners, emoji headings) from Banque Exo exercises', () => {
+    expect(isGenericAxisLabel('AXE 1')).toBe(true);
+    expect(isGenericAxisLabel('AX 2 : Régularité fermée')).toBe(true);
+    expect(isGenericAxisLabel('🔥 AXE 3 - Déplacements')).toBe(true);
+    expect(isGenericAxisLabel('MATCHS & SITUATIONS DE JEU')).toBe(true);
+    expect(isGenericAxisLabel('Falkenberg classique')).toBe(false);
+    expect(isGenericAxisLabel('Topspin sur balle coupée')).toBe(false);
+
+    const parsed = parseExerciseBankRows([
+      ['AXE 1 : Préparation physique'],
+      ['', 'AX 2 : Régularité fermée', ''],
+      ['', '', 'AXE 3 : Déplacements'],
+      ['EXO-001', 'AXE 3 : Déplacements', 'AXE 3 : Déplacements', '', ''],
+      [
+        'EXO-002',
+        'AXE 3 : Déplacements',
+        'Falkenberg',
+        'Appuis',
+        'RV + pivot CD + CD extérieur',
+        'Oui',
+        'Adapté',
+        '4',
+      ],
+      ['', 'AXE 4 : Services', 'AX 4', '', ''],
+      [
+        'EXO-003',
+        'AXE 4 : Services',
+        'Service coupé court',
+        'Double rebond',
+        'Fermer le jeu',
+        'Possible',
+        'Adapté',
+        '2',
+      ],
+    ]);
+
+    expect(parsed.exercises.map((e) => e.name)).toEqual([
+      'Falkenberg',
+      'Service coupé court',
+    ]);
   });
 });

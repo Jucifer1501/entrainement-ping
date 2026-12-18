@@ -1,5 +1,9 @@
 import type { Exercise } from '@/types';
 import type { ArchivedSessionGroup } from '@/services/sessionSynthesis';
+import {
+  isGenericAxisLabel,
+  isRealExercise,
+} from '@/services/sheetsConnector';
 
 export interface ExerciseUsageEntry {
   key: string;
@@ -73,6 +77,7 @@ export function computeExerciseUsageStats(
 
   // 1. Seed pool with all eligible exercises from 'Banque Exo' (hors Axe 1 & 2)
   for (const exo of exercisesBank) {
+    if (!isRealExercise(exo)) continue;
     if (isAxis1Or2(exo.axis, exo.sectionTitle)) continue;
     const key = normalizeLabel(exo.name);
     if (!key) continue;
@@ -106,6 +111,7 @@ export function computeExerciseUsageStats(
     for (const row of session.rows) {
       const key = normalizeLabel(row.exerciseName);
       if (!key) continue;
+      if (isGenericAxisLabel(row.exerciseName)) continue;
       if (isAxis1Or2(row.axis) || excludedBankKeys.has(key)) continue;
 
       let entry = entriesByKey.get(key);

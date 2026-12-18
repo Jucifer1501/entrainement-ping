@@ -42,6 +42,7 @@ import {
   deletePlayerFromSheet,
   fetchAllSheetData,
   formatArchivedExerciseDetails,
+  isRealExercise,
   reconcileParticipationsInSheet,
   savePreparationToSheet,
   saveSynthesisToSheet,
@@ -254,7 +255,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const nowIso = new Date().toISOString();
       setSpreadsheetId(activeSheetId);
       setPlayers(snapshot.players);
-      setExerciseBank(snapshot.exerciseBank);
+      setExerciseBank({
+        ...snapshot.exerciseBank,
+        exercises: snapshot.exerciseBank.exercises.filter(isRealExercise),
+      });
       setPreparation(snapshot.preparation);
       setSessions(snapshot.sessions);
       setSavedSyntheses(snapshot.syntheses ?? {});
@@ -478,7 +482,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const restoreCachedData = () => {
       if (cachedGoogle) {
         setPlayers(cachedGoogle.players);
-        setExerciseBank(cachedGoogle.exerciseBank);
+        setExerciseBank({
+          ...cachedGoogle.exerciseBank,
+          exercises: cachedGoogle.exerciseBank.exercises.filter(isRealExercise),
+        });
         setPreparation(cachedGoogle.preparation);
         setSessions(cachedGoogle.sessions);
         setSavedSyntheses(cachedGoogle.syntheses ?? {});
